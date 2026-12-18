@@ -161,13 +161,23 @@ function consentBlock(d) {
         <li><b>It all stays on this phone.</b> Nothing is sent to us or to anyone else: no account, no cloud, no analytics, no ads.</li>
         <li>Photos are analysed on the phone and then discarded, unless you choose to keep them.</li>
         <li>You can see, export or delete everything at any time. Deleting also withdraws your consent.</li>
-        <li>An AI model may count spots on your photos. You check every result, and it never diagnoses.</li>
+        <li>An AI model may count spots on your photos and show you the result, which you can correct. It never gives a final diagnosis.</li>
       </ul>
       <p><a href="#/privacy" target="_blank" rel="noopener">Read the full privacy notice</a></p>
       <fieldset><legend>Your age</legend><div class="chips">${radio('ageRange', AGES, d.profile.ageRange)}</div></fieldset>
       ${check('consentHealth', 'I explicitly consent to Skinova processing my skin and health information on this phone to build my skin passport and routine.', d.consent?.healthData)}
-      ${check('consentGuardian', 'I am under 16 and my parent or guardian has read this and agrees.', d.consent?.guardian, 'Only needed if you are 13–15.')}
+      <div id="guardianWrap" ${d.profile.ageRange === '13-15' ? '' : 'hidden'}>${check('consentGuardian', 'I am under 16 and my parent or guardian has read this and agrees.', d.consent?.guardian, 'Needed because you are 13–15.')}</div>
       ${check('keepPhotos', 'Also keep my scan photos on this phone to compare later.', d.settings.keepPhotos, 'Optional. Off by default. You can change this any time.')}`;
+}
+
+// The parent/guardian question only appears for ages 13–15 (GDPR Art. 8).
+function wireGuardian() {
+  const wrap = document.getElementById('guardianWrap');
+  document.querySelectorAll('input[name=ageRange]').forEach((r) => r.addEventListener('change', () => {
+    const minor = r.value === '13-15';
+    wrap.hidden = !minor;
+    if (!minor) wrap.querySelector('input').checked = false;
+  }));
 }
 
 function readConsent(f, d) {
@@ -186,6 +196,7 @@ const STEPS = [
   {
     title: 'Privacy and consent',
     body: consentBlock,
+    mount: () => wireGuardian(),
     read: readConsent,
   },
   {
@@ -619,6 +630,7 @@ function consentGate(next) {
     <form id="f" novalidate>${consentBlock(P)}<p class="error" id="err" role="alert"></p>
       <button class="btn primary" type="submit">Continue</button></form>
   </section>`);
+  wireGuardian();
   document.getElementById('f').onsubmit = (e) => {
     e.preventDefault();
     const err = readConsent(e.target.elements, P);
