@@ -1,8 +1,8 @@
 // Skin passport storage. Everything stays on the device (localStorage).
 // Photos are kept only with explicit opt-in; deleting the passport is one tap.
 
-const KEY = 'skinloop.passport.v1';
-const CLOCK = 'skinloop.clockOffsetDays';
+const KEY = 'skinova.passport.v1';
+const CLOCK = 'skinova.clockOffsetDays';
 
 export function now() {
   const offset = Number(localStorage.getItem(CLOCK) || 0);
@@ -38,6 +38,9 @@ export function newPassport() {
 
 export function load() {
   try {
+    const old = localStorage.getItem('skinloop.passport.v1'); // pre-rename key
+    if (old && !localStorage.getItem(KEY)) localStorage.setItem(KEY, old);
+    localStorage.removeItem('skinloop.passport.v1');
     const raw = localStorage.getItem(KEY);
     return raw ? JSON.parse(raw) : null;
   } catch {

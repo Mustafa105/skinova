@@ -47,7 +47,7 @@ function welcome() {
   html(`
   <section class="hero">
     <div class="logo-mark" aria-hidden="true">◐</div>
-    <h1>SkinLoop</h1>
+    <h1>Skinova</h1>
     <p class="lede">Your skin passport: a short interview, a guided phone scan, a routine that adapts every two weeks, and a clear line to a dermatologist when you need one.</p>
     <ol class="loop">
       <li><b>Scan</b> lesions, redness and marks</li>
@@ -588,7 +588,7 @@ function passport() {
   document.getElementById('export').onclick = () => store.exportJson(P);
   document.getElementById('del').onclick = () => { store.wipe(); P = null; go('/welcome'); };
   document.getElementById('adv').onclick = () => { store.advanceClock(14); render(); };
-  document.getElementById('reset').onclick = () => { localStorage.removeItem('skinloop.clockOffsetDays'); render(); };
+  document.getElementById('reset').onclick = () => { localStorage.removeItem('skinova.clockOffsetDays'); render(); };
 }
 
 // ---------------- Learn ----------------
@@ -596,7 +596,7 @@ function passport() {
 function learn() {
   html(`
   <section>
-    <h2>How SkinLoop decides</h2>
+    <h2>How Skinova decides</h2>
     <h3>Severity levels</h3>
     ${LEVELS.map((l) => levelBadge(l.level)).join('')}
     <div class="note">Red flags are fixed rules, never AI: a changing, asymmetric or bleeding mole; pain, fever or pus; rapid spread; eye involvement; pregnancy with acne-medication questions; no improvement after two adaptations.</div>

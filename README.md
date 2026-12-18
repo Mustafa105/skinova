@@ -1,4 +1,4 @@
-# SkinLoop: phone-first skin passport (MVP)
+# Skinova: phone-first skin passport (MVP)
 
 Concept prototype for **L'Oréal Brandstorm 2027**, built around La Roche-Posay products, from the brief *"Skin conditions and data"* (14 Dec 2026).
 
