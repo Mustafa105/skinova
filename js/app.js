@@ -98,13 +98,13 @@ const CARE_NOW = {
   redness: {
     body: (c) => `
       ${slider('symptom', SYMPTOM.redness.question, c.symptom ?? 5)}
-      <fieldset><legend>How often do you flush?</legend><div class="chips">${radio('flushDays', [['0', 'Rarely'], ['1-3', '1–3 days a week'], ['4-6', '4–6 days a week'], ['daily', 'Every day']], c.flushDays)}</div></fieldset>
+      <fieldset><legend>How often does your face suddenly go red and feel hot? <small>(flushing: for example after heat, a hot drink, alcohol, spicy food, sun or stress)</small></legend><div class="chips">${radio('flushDays', [['0', 'Rarely or never'], ['1-3', '1–3 days a week'], ['4-6', '4–6 days a week'], ['daily', 'Every day']], c.flushDays)}</div></fieldset>
       ${slider('stinging', 'Stinging or burning', c.stinging ?? 0)}
       ${check('bumps', 'Red bumps or pus spots in the red areas', c.bumps)}
       ${check('noseThick', 'Skin on the nose getting thicker or bumpier', c.noseThick)}`,
     read: (f, c) => {
       c.flushDays = f.flushDays?.value || ''; c.stinging = +f.stinging.value; c.bumps = f.bumps.checked; c.noseThick = f.noseThick.checked;
-      return c.flushDays ? null : 'Please say how often you flush.';
+      return c.flushDays ? null : 'Please say how often your face suddenly goes red and hot.';
     },
     checks: [['bumps', 'Red bumps or pus spots in the red areas'], ['noseThick', 'Skin on the nose getting thicker or bumpier']],
   },
