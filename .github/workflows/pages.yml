@@ -29,7 +29,7 @@ jobs:
           tar -xzf onnxruntime-web-*.tgz
           mkdir -p vendor/ort
           cp package/dist/ort.min.js package/dist/ort-wasm-simd-threaded.* vendor/ort/
-          cp package/LICENSE vendor/ort/LICENSE
+          cp package/LICENSE* vendor/ort/ 2>/dev/null || node -p "'onnxruntime-web ' + require('./package/package.json').version + ', licence: ' + require('./package/package.json').license + ', https://github.com/microsoft/onnxruntime'" > vendor/ort/LICENSE.txt
           rm -rf package onnxruntime-web-*.tgz
           ls -la vendor/ort
       - uses: actions/configure-pages@v5
