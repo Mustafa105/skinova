@@ -152,7 +152,7 @@ const STEPS = [
       ${check('nodules', 'Deep, painful lumps under the skin', d.selfEstimate.nodules, 'nodules or cysts')}
       ${check('marks', 'Red or brown marks left by old spots', d.selfEstimate.marks)}
       ${check('scarring', 'Pitted or raised scars from acne', d.safety.scarring)}
-      <p class="fine">Your first scan replaces these estimates with real counts.</p>`,
+      <p class="fine">An optional photo in the next step replaces these estimates with real counts.</p>`,
     read: (f, d) => {
       d.selfEstimate.redSpots = f.redSpots?.value || 'none';
       d.selfEstimate.comedones = f.comedones?.value || 'none';
@@ -161,6 +161,33 @@ const STEPS = [
       d.safety.scarring = f.scarring.checked;
       return null;
     },
+  },
+  {
+    // Optional: the interview works the same without it. A photo turns estimates into real counts.
+    title: 'Photo check',
+    optional: true,
+    body: (d) => {
+      const intro = `<p class="note"><b>Optional step.</b> A photo lets Skinova count your spots instead of using your estimates, so your starting level and routine are more accurate. You can skip it and scan later from the Scan tab.</p>`;
+      if (!d.pendingScan) return `${intro}${captureMarkup()}`;
+      const c = d.pendingScan.counts;
+      return `${intro}
+        <div class="card"><div class="ok-pill">✓ Photo counted</div>
+          <div class="kpis">
+            <div><small>Inflamed spots</small><b>${inflammatory(c)}</b></div>
+            <div><small>Blackheads/whiteheads</small><b>${c.comedone}</b></div>
+            <div><small>Marks</small><b>${c.mark}</b></div>
+          </div>
+          <p class="fine">These counts replace your estimates and become your baseline.${c.nodule ? ' Deep lumps were marked: the app will suggest a dermatologist.' : ''}</p>
+          <button type="button" class="btn ghost" id="dropPhoto">Remove photo and use my estimates</button>
+        </div>`;
+    },
+    mount: (d) => {
+      const drop = document.getElementById('dropPhoto');
+      if (drop) { drop.onclick = () => { delete d.pendingScan; render(); }; return; }
+      wireCapture((entry) => { d.pendingScan = entry; render(); }, { settings: d.settings, saveLabel: 'Use these counts' });
+    },
+    read: () => null,
+    nextLabel: (d) => (d.pendingScan ? 'Next' : 'Skip this step'),
   },
   {
     title: 'Treatments and health',
@@ -207,12 +234,13 @@ function interview() {
   html(`
   <section>
     <div class="progress-dots" aria-label="Step ${stepIx + 1} of ${STEPS.length}">${STEPS.map((_, i) => `<span class="${i <= stepIx ? 'on' : ''}"></span>`).join('')}</div>
-    <h2>${s.title}</h2>
+    <h2>${s.title}${s.optional ? ' <em class="tag">optional</em>' : ''}</h2>
     <form id="f" novalidate>${s.body(draft)}<p class="error" id="err" role="alert"></p>
       <div class="row">${stepIx ? '<button type="button" class="btn ghost" id="back">Back</button>' : ''}
-      <button class="btn primary" type="submit">${stepIx === STEPS.length - 1 ? 'See my results' : 'Next'}</button></div>
+      <button class="btn primary" type="submit">${s.nextLabel?.(draft) || (stepIx === STEPS.length - 1 ? 'See my results' : 'Next')}</button></div>
     </form>
   </section>`);
+  s.mount?.(draft);
   const f = document.getElementById('f');
   const back = document.getElementById('back');
   if (back) back.onclick = () => { s.read(f.elements, draft); stepIx--; render(); };
@@ -227,6 +255,9 @@ function interview() {
 
 function finishInterview() {
   P = draft; draft = null; stepIx = 0;
+  // The optional interview photo becomes the baseline scan, so the level uses real counts.
+  if (P.pendingScan) P.scans.push(keepReportedNodules(P.pendingScan, P));
+  delete P.pendingScan;
   const t = store.now();
   const a = assess(P, t);
   P.assessments.push(slimAssessment(a));
@@ -256,10 +287,15 @@ function result() {
     ${levelBadge(a.level)}
     <ul class="bullets">${a.reasons.map((r) => `<li>${esc(r)}</li>`).join('')}</ul>
     ${a.level === 2 ? '<div class="note">An expert check is offered at this level. If there\'s no progress by week 8, the app will refer you to a dermatologist.</div>' : ''}
+    ${P.scans.length ? `
+    <p class="note">Based on your photo: your counts are saved as your baseline, and every later scan is measured against it.</p>
+    <a class="btn primary" href="#/routine">See my routine</a>
+    <a class="btn ghost" href="#/home">Go to my dashboard</a>` : `
+    <p class="fine">Based on your estimates. A photo makes this more accurate.</p>
     <h3>Next: your baseline scan</h3>
     <p>The app compares you with yourself, not with anyone else. Your first scan becomes the baseline every later scan is measured against.</p>
     <a class="btn primary" href="#/scan">Take my baseline scan</a>
-    <a class="btn ghost" href="#/routine">See my routine first</a>
+    <a class="btn ghost" href="#/routine">See my routine first</a>`}
   </section>`);
 }
 
@@ -434,18 +470,30 @@ function scan() {
   <section>
     <h2>${P.scans.length ? 'Progress scan' : 'Baseline scan'}</h2>
     <p>Same conditions every time, so your scans compare fairly.</p>
+    ${captureMarkup()}
+  </section>`);
+  wireCapture(saveScan, { settings: P.settings });
+}
+
+// Shared by the Scan screen and the optional photo step of the interview.
+const captureMarkup = () => `
     <ul class="checklist">
       <li>Face a window in daylight</li><li>Flash off</li><li>No make-up, clean skin</li><li>Phone at arm's length, face centred in the oval</li>
     </ul>
-    <label class="btn primary file">Take photo<input type="file" accept="image/*" capture="user" id="file" hidden></label>
-    <div id="stage"></div>
-  </section>`);
-  document.getElementById('file').onchange = (e) => e.target.files[0] && handlePhoto(e.target.files[0]);
+    <label class="btn primary file" id="takeLabel">Take photo<input type="file" accept="image/*" capture="user" id="file" hidden></label>
+    <div id="stage"></div>`;
+
+function wireCapture(onDone, opts) {
+  document.getElementById('file').onchange = (e) => {
+    if (!e.target.files[0]) return;
+    document.getElementById('takeLabel').firstChild.textContent = 'Retake photo';
+    handlePhoto(e.target.files[0], document.getElementById('stage'), onDone, opts);
+    e.target.value = '';
+  };
   warmUp();
 }
 
-async function handlePhoto(file) {
-  const stage = document.getElementById('stage');
+async function handlePhoto(file, stage, onDone, opts = {}) {
   stage.innerHTML = '<p>Checking photo quality on your phone…</p>';
   const img = await loadImage(file);
   const scale = 480 / Math.max(img.width, img.height);
@@ -470,7 +518,7 @@ async function handlePhoto(file) {
     stage.innerHTML = '<p class="busy">Photo OK. Counting spots on your phone…</p>';
     try { det = await detectLesions(hi); } catch (e) { detError = e.message; }
   }
-  tagLesions(stage, hi, q, det, detError);
+  tagLesions(stage, hi, q, det, detError, onDone, opts);
 }
 
 function loadImage(file) {
@@ -482,7 +530,7 @@ function loadImage(file) {
   });
 }
 
-function tagLesions(stage, photo, q, det, detError) {
+function tagLesions(stage, photo, q, det, detError, onDone, opts = {}) {
   let type = 'papule';
   const markers = det ? det.markers.map((m) => ({ ...m })) : [];
   const edits = { removed: 0, added: 0, retyped: 0 };
@@ -499,7 +547,7 @@ function tagLesions(stage, photo, q, det, detError) {
     <div class="types" role="radiogroup">${LESION_TYPES.map((t) => `<button type="button" role="radio" data-t="${t.id}" aria-checked="${t.id === type}"><i style="background:${t.color}">${t.short}</i>${t.label}</button>`).join('')}</div>
     <div class="canvas-wrap"><canvas id="tagcv"></canvas><div class="oval"></div></div>
     <div class="counts" id="counts"></div>
-    <div class="row"><button class="btn primary" id="save">Save scan</button></div>`;
+    <div class="row"><button type="button" class="btn primary" id="save">${opts.saveLabel || 'Save scan'}</button></div>`;
   const cv = document.getElementById('tagcv');
   cv.width = photo.width; cv.height = photo.height;
   const ctx = cv.getContext('2d');
@@ -541,27 +589,41 @@ function tagLesions(stage, photo, q, det, detError) {
     };
     // Feedback signal: how much the user corrected the model (future training labels, with consent).
     if (det) entry.model = { version: det.meta.version, detected: det.markers.length, ms: det.ms, ...edits };
-    if (P.settings.keepPhotos) {
+    if (opts.settings?.keepPhotos) {
       const small = document.createElement('canvas');
       const s = 320 / Math.max(photo.width, photo.height);
       small.width = photo.width * s; small.height = photo.height * s;
       small.getContext('2d').drawImage(photo, 0, 0, small.width, small.height);
       entry.photo = small.toDataURL('image/jpeg', 0.6);
     }
-    P.scans.push(entry);
-    const a = assess(P, store.now());
-    P.assessments.push(slimAssessment(a));
-    if (P.scans.length === 1 && a.level < 3) {
-      // Baseline replaces the interview estimate: rebuild the starting plan from real counts.
-      const { plan, log } = initialPlan(P, a, store.now());
-      if (JSON.stringify({ ...plan, startDate: 0, lastAddedDate: 0 }) !== JSON.stringify({ ...P.plan, startDate: 0, lastAddedDate: 0 })) {
-        P.plan = { ...plan, startDate: P.plan.startDate };
-        P.routineLog.push(...log.map((l) => ({ ...l, why: `Baseline scan: ${l.why}` })));
-      }
-    }
-    persist();
-    go(a.level === 3 ? '/refer' : P.scans.length === 1 ? '/home' : '/checkin');
+    onDone(entry);
   };
+}
+
+// Safety: a photo must never erase deep, painful lumps the user reported in the interview
+// (they can be hard to see on a photo). The first scan keeps at least one nodule, so the referral stands.
+function keepReportedNodules(entry, p) {
+  if (p.scans.length === 0 && p.selfEstimate?.nodules && !entry.counts.nodule) {
+    entry.counts = { ...entry.counts, nodule: 1 };
+    entry.reportedNodules = true;
+  }
+  return entry;
+}
+
+function saveScan(entry) {
+  P.scans.push(keepReportedNodules(entry, P));
+  const a = assess(P, store.now());
+  P.assessments.push(slimAssessment(a));
+  if (P.scans.length === 1 && a.level < 3) {
+    // Baseline replaces the interview estimate: rebuild the starting plan from real counts.
+    const { plan, log } = initialPlan(P, a, store.now());
+    if (JSON.stringify({ ...plan, startDate: 0, lastAddedDate: 0 }) !== JSON.stringify({ ...P.plan, startDate: 0, lastAddedDate: 0 })) {
+      P.plan = { ...plan, startDate: P.plan.startDate };
+      P.routineLog.push(...log.map((l) => ({ ...l, why: `Baseline scan: ${l.why}` })));
+    }
+  }
+  persist();
+  go(a.level === 3 ? '/refer' : P.scans.length === 1 ? '/home' : '/checkin');
 }
 
 // ---------------- Check-in ----------------

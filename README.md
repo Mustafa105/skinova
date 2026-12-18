@@ -11,7 +11,7 @@ The pitch focus from the brief: **acne-prone skin**, with **post-acne marks** as
 | Loop step | In the app |
 |---|---|
 | **Consent first** | Age check (under 13 blocked, 13–15 need a parent/guardian), explicit consent for health data, separate opt-in for keeping photos. See [COMPLIANCE.md](COMPLIANCE.md) |
-| **Interview** | Profile (skin type, self-reported phototype, climate), concern, current skin, prescriptions/pregnancy/hormonal signs, safety check |
+| **Interview** | Profile (skin type, self-reported phototype, climate), concern, current skin, **optional photo check** (real counts replace the estimates and become the baseline; skip to use estimates), prescriptions/pregnancy/hormonal signs, safety check |
 | **Skin passport** | One local record per user: profile, concerns, scans, scores, routine, outcomes. Export JSON or delete in one tap |
 | **Scan** | Guided capture → on-device **quality gate** (brightness, glare, blur via Laplacian variance) → **redness index** (CIELAB a*) → on-device **AI lesion detector** pre-fills spots (when a model is installed) → user confirms, retypes, adds or removes |
 | **Severity level 0–3** | GEA-style grade from counts, then level rules from the brief. Level 3 always refers |

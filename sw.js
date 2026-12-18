@@ -1,5 +1,5 @@
 // Network-first service worker: works offline after the first visit, never serves stale code when online.
-const CACHE = 'skinova-v2';
+const CACHE = 'skinova-v3';
 const ASSETS = ['./', 'index.html', 'css/styles.css', 'js/app.js', 'js/rules.js', 'js/content.js', 'js/analysis.js', 'js/store.js', 'js/detector.js', 'icon.svg', 'manifest.webmanifest'];
 
 self.addEventListener('install', (e) => {
