@@ -94,7 +94,7 @@ export const CONCERNS = [
   { id: 'acne', label: 'Spots, blackheads, breakouts', live: true },
   { id: 'marks', label: 'Post-acne marks, dark spots', live: true },
   { id: 'dry', label: 'Very dry, atopic-prone skin', live: true },
-  { id: 'redness', label: 'Redness, sensitivity, flushing', live: true },
+  { id: 'redness', label: 'Redness, sensitivity, hot red face', live: true },
   { id: 'barrier', label: 'Irritated, damaged skin', live: true },
   { id: 'scalp', label: 'Flaky, itchy scalp', live: true },
 ];
@@ -137,7 +137,7 @@ export const PATHWAYS = [
     mechanism: 'Neurovascular hyper-reactivity, innate-immune over-activation, impaired barrier, Demodex.',
     needs: 'Neurosensory soothing, barrier repair, high UV protection, minimal formulas, trigger avoidance.',
     products: 'Toleriane Rosaliac AR, Rosaliac AR SPF 30, Toleriane cleansers.',
-    tracks: 'Redness against own baseline; flushing and trigger diary.',
+    tracks: 'Redness against own baseline; how often the face suddenly goes red, and what triggers it.',
     refer: 'Papules or pustules, eye symptoms, thickening skin on the nose.',
   },
   {

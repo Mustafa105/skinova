@@ -98,7 +98,7 @@ const CARE_NOW = {
   redness: {
     body: (c) => `
       ${slider('symptom', SYMPTOM.redness.question, c.symptom ?? 5)}
-      <fieldset><legend>How often does your face suddenly go red and feel hot? <small>(flushing: for example after heat, a hot drink, alcohol, spicy food, sun or stress)</small></legend><div class="chips">${radio('flushDays', [['0', 'Rarely or never'], ['1-3', '1–3 days a week'], ['4-6', '4–6 days a week'], ['daily', 'Every day']], c.flushDays)}</div></fieldset>
+      <fieldset><legend>How often does your face suddenly go red and feel hot? <small>(for example after heat, a hot drink, alcohol, spicy food, sun or stress)</small></legend><div class="chips">${radio('flushDays', [['0', 'Rarely or never'], ['1-3', '1–3 days a week'], ['4-6', '4–6 days a week'], ['daily', 'Every day']], c.flushDays)}</div></fieldset>
       ${slider('stinging', 'Stinging or burning', c.stinging ?? 0)}
       ${check('bumps', 'Red bumps or pus spots in the red areas', c.bumps)}
       ${check('noseThick', 'Skin on the nose getting thicker or bumpier', c.noseThick)}`,

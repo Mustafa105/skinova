@@ -14,7 +14,7 @@ export const isCare = (p) => CARE_PATHWAYS.includes(p?.concerns?.main);
 /** The symptom each pathway tracks, as the user sees it. */
 export const SYMPTOM = {
   dry: { label: 'Itch', question: 'How itchy is your skin on a typical day?' },
-  redness: { label: 'Redness', question: 'How red or flushed is your skin on a typical day?' },
+  redness: { label: 'Redness', question: 'How red is your skin on a typical day?' },
   barrier: { label: 'Stinging', question: 'How much does your skin sting or burn?' },
   scalp: { label: 'Flaking and itch', question: 'How flaky or itchy is your scalp?' },
 };
@@ -76,7 +76,7 @@ export function assessCare(passport, now = Date.now()) {
     reasons.push('Redness-prone, sensitive skin: soothe, protect and avoid triggers.');
     if (score >= 7 || ['4-6', 'daily'].includes(care.flushDays) || (care.stinging || 0) >= 6) {
       level = 2;
-      reasons.push('Frequent flushing or strong redness: track closely; an expert check is offered.');
+      reasons.push('Frequent sudden redness or strong redness: track closely; an expert check is offered.');
     }
     // Any spot type counts: on red skin the photo can't reliably tell red bumps from blackheads.
     if (care.bumps || acneTotal(counts) >= ROSACEA_BUMPS) {
@@ -165,11 +165,11 @@ export function buildCareRoutine(plan, passport) {
   } else if (path === 'redness') {
     am.push(step('tolerianeCleanser', 'Or just lukewarm water', 'Minimal, fragrance-free cleansing.'),
       step('rosaliac', 'Thin layer on red areas', 'Soothes reactive skin; green pigments visibly neutralise redness.'), SPF);
-    pm.push(step('tolerianeCleanser', 'Lukewarm water, no rubbing', 'Heat and friction trigger flushing.'),
+    pm.push(step('tolerianeCleanser', 'Lukewarm water, no rubbing', 'Heat and rubbing can make your face suddenly go red.'),
       strong ? step('rosaliac', 'Thin layer on red areas', 'Step-up: soothing care morning and evening.')
         : step('tolerianeMoist', 'Last step', 'Light, non-comedogenic hydration supports the barrier.'));
     if (plan.cicaplast) pm.push(step('cicaplast', 'On stinging areas only', 'Calms irritation.'));
-    notes.push('Common triggers: heat, sun, alcohol, spicy food, hot drinks and harsh products. Note what sets off your flushing and avoid it.');
+    notes.push('Common triggers: heat, sun, alcohol, spicy food, hot drinks and harsh products. Notice what makes your face suddenly go red, and avoid it.');
     notes.push('No scrubs, strong acids or fragranced products while your skin is reactive.');
   } else if (path === 'barrier') {
     am.push(step('tolerianeCleanser', 'Or just lukewarm water', 'Clean without stripping.'),
