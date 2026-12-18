@@ -22,6 +22,16 @@ jobs:
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
       - uses: actions/checkout@v4
+      # Self-host the ONNX runtime (no CDN, so no third-party requests from users' phones).
+      - name: Vendor onnxruntime-web
+        run: |
+          npm pack onnxruntime-web@1.20.1 --silent
+          tar -xzf onnxruntime-web-*.tgz
+          mkdir -p vendor/ort
+          cp package/dist/ort.min.js package/dist/ort-wasm-simd-threaded.* vendor/ort/
+          cp package/LICENSE vendor/ort/LICENSE
+          rm -rf package onnxruntime-web-*.tgz
+          ls -la vendor/ort
       - uses: actions/configure-pages@v5
         with:
           enablement: true

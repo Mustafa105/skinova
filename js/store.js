@@ -16,6 +16,19 @@ export function advanceClock(days) {
 
 export const clockOffset = () => Number(localStorage.getItem(CLOCK) || 0);
 
+// Version of the privacy notice the user consented to (GDPR Art. 7(1): be able to show consent).
+export const PRIVACY_VERSION = '2026-12-18';
+
+export function consentRecord({ guardian = false, keepPhotos = false } = {}) {
+  return {
+    healthData: true,          // Art. 9(2)(a) explicit consent, on-device processing only
+    keepPhotos,                // separate, optional consent for storing photos
+    guardian,                  // Art. 8: parent/guardian agreed (ages 13–15)
+    noticeVersion: PRIVACY_VERSION,
+    date: new Date().toISOString(), // real time, never the demo clock
+  };
+}
+
 export function newPassport() {
   return {
     version: 1,
@@ -33,6 +46,8 @@ export function newPassport() {
     escalations: [],
     adaptCycles: 0,
     settings: { keepPhotos: false },
+    consent: null,
+    demo: false,
   };
 }
 
@@ -60,9 +75,9 @@ export function save(p) {
   }
 }
 
+// Erasure (Art. 17) and withdrawal of consent (Art. 7(3)): removes everything Skinova stored.
 export function wipe() {
-  localStorage.removeItem(KEY);
-  localStorage.removeItem(CLOCK);
+  Object.keys(localStorage).filter((k) => k.startsWith('skinova.') || k.startsWith('skinloop.')).forEach((k) => localStorage.removeItem(k));
 }
 
 export function exportJson(p) {

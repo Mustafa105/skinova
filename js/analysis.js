@@ -83,8 +83,26 @@ export function analyseImage(img) {
   };
 }
 
-// Model slot: a lesion detector (trained on e.g. ACNE04) would plug in here.
-// In the MVP the user taps lesions on the photo; the counts feed the same rules.
-export async function detectLesions(/* imageData */) {
-  return null;
+/**
+ * How much redder a spot is than the skin around it: mean a* inside the box minus
+ * mean a* in a ring around it. Box is normalised {x, y, w, h} (centre + size).
+ */
+export function localRedness(img, box) {
+  const { data, width: W, height: H } = img;
+  const cx = box.x * W, cy = box.y * H;
+  const rx = Math.max(2, (box.w * W) / 2), ry = Math.max(2, (box.h * H) / 2);
+  let inS = 0, inN = 0, outS = 0, outN = 0;
+  const x0 = Math.max(0, Math.floor(cx - 2 * rx)), x1 = Math.min(W - 1, Math.ceil(cx + 2 * rx));
+  const y0 = Math.max(0, Math.floor(cy - 2 * ry)), y1 = Math.min(H - 1, Math.ceil(cy + 2 * ry));
+  for (let y = y0; y <= y1; y++) {
+    for (let x = x0; x <= x1; x++) {
+      const dx = (x - cx) / rx, dy = (y - cy) / ry;
+      const d = dx * dx + dy * dy;
+      if (d > 4) continue;
+      const i = (y * W + x) * 4;
+      const a = aStar(data[i], data[i + 1], data[i + 2]);
+      if (d <= 1) { inS += a; inN++; } else if (d >= 1.7) { outS += a; outN++; }
+    }
+  }
+  return inN && outN ? +(inS / inN - outS / outN).toFixed(1) : null;
 }

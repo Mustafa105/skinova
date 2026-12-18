@@ -3,7 +3,8 @@ import {
   assess, initialPlan, buildRoutine, adapt, computeProgress, countLesions, inflammatory,
   daysBetween, OUTCOME_TEXT,
 } from './rules.js';
-import { analyseImage, detectLesions } from './analysis.js';
+import { analyseImage } from './analysis.js';
+import { detectLesions, detectorInfo, warmUp } from './detector.js';
 import * as store from './store.js';
 
 const $app = document.getElementById('app');
@@ -16,12 +17,12 @@ const go = (route) => { location.hash = route; };
 const persist = () => store.save(P);
 
 const routes = {
-  welcome, interview, result, home, scan, checkin, routine, passport, learn, refer,
+  welcome, interview, result, home, scan, checkin, routine, passport, learn, refer, privacy,
 };
 
 function render() {
   const route = (location.hash.replace(/^#\/?/, '') || (P ? 'home' : 'welcome')).split('?')[0];
-  const needsPassport = !['welcome', 'interview', 'learn'].includes(route);
+  const needsPassport = !['welcome', 'interview', 'learn', 'privacy'].includes(route);
   if (needsPassport && !P) return go('/welcome');
   const view = routes[route] || home;
   $nav.hidden = !P || route === 'interview' || route === 'welcome';
@@ -57,6 +58,7 @@ function welcome() {
     </ol>
     <button class="btn primary" id="start">Start my skin interview</button>
     <button class="btn ghost" id="demo">Try a demo profile (6 weeks of data)</button>
+    <p class="fine">Everything stays on your phone: no account, no cloud, no tracking. <a href="#/privacy">Privacy notice</a></p>
     <p class="fine">Concept prototype for L'Oréal Brandstorm 2027 around La Roche-Posay products. Not an official La Roche-Posay app, not a medical device, and never a diagnosis.</p>
   </section>`);
   document.getElementById('start').onclick = () => { P = null; go('/interview'); };
@@ -73,11 +75,47 @@ const radio = (name, opts, val) => opts.map(([v, l, d]) => `
 const check = (name, label, val, hint = '') => `
   <label class="choice"><input type="checkbox" name="${name}" ${val ? 'checked' : ''}><span>${label}${hint ? `<small>${hint}</small>` : ''}</span></label>`;
 
+// Explicit consent (GDPR Art. 9(2)(a)) is collected BEFORE any health information is asked for.
+// Under-16s need a parent or guardian (Art. 8: the strictest EU age is used for every country).
+const AGES = [['under13', 'Under 13'], ['13-15', '13–15'], ['16-17', '16–17'], ['18-24', '18–24'], ['25-34', '25–34'], ['35+', '35+']];
+
+function consentBlock(d) {
+  return `
+      <p>Skinova uses health information about your skin: photos, spots, treatments and, if you choose, pregnancy. EU law (GDPR) treats this as sensitive data, so we ask for your explicit consent first.</p>
+      <ul class="bullets">
+        <li><b>It all stays on this phone.</b> Nothing is sent to us or to anyone else: no account, no cloud, no analytics, no ads.</li>
+        <li>Photos are analysed on the phone and then discarded, unless you choose to keep them.</li>
+        <li>You can see, export or delete everything at any time. Deleting also withdraws your consent.</li>
+        <li>An AI model may count spots on your photos. You check every result, and it never diagnoses.</li>
+      </ul>
+      <p><a href="#/privacy" target="_blank" rel="noopener">Read the full privacy notice</a></p>
+      <fieldset><legend>Your age</legend><div class="chips">${radio('ageRange', AGES, d.profile.ageRange)}</div></fieldset>
+      ${check('consentHealth', 'I explicitly consent to Skinova processing my skin and health information on this phone to build my skin passport and routine.', d.consent?.healthData)}
+      ${check('consentGuardian', 'I am under 16 and my parent or guardian has read this and agrees.', d.consent?.guardian, 'Only needed if you are 13–15.')}
+      ${check('keepPhotos', 'Also keep my scan photos on this phone to compare later.', d.settings.keepPhotos, 'Optional. Off by default. You can change this any time.')}`;
+}
+
+function readConsent(f, d) {
+  d.profile.ageRange = f.ageRange?.value || '';
+  if (!d.profile.ageRange) return 'Please choose your age.';
+  if (d.profile.ageRange === 'under13') return 'Sorry, Skinova is only for people aged 13 and over.';
+  if (!f.consentHealth.checked) return 'Skinova can\'t work without this consent. You can still read how it works in Learn.';
+  const minor = d.profile.ageRange === '13-15';
+  if (minor && !f.consentGuardian.checked) return 'If you are 13–15, a parent or guardian must agree first.';
+  d.settings.keepPhotos = f.keepPhotos.checked;
+  d.consent = store.consentRecord({ guardian: minor && f.consentGuardian.checked, keepPhotos: d.settings.keepPhotos });
+  return null;
+}
+
 const STEPS = [
+  {
+    title: 'Privacy and consent',
+    body: consentBlock,
+    read: readConsent,
+  },
   {
     title: 'About you',
     body: (d) => `
-      <fieldset><legend>Age range</legend><div class="chips">${radio('ageRange', [['13-17', '13–17'], ['18-24', '18–24'], ['25-34', '25–34'], ['35+', '35+']], d.profile.ageRange)}</div></fieldset>
       <fieldset><legend>Skin type</legend><div class="chips">${radio('skinType', [['oily', 'Oily'], ['combination', 'Combination'], ['normal', 'Normal'], ['dry', 'Dry'], ['sensitive', 'Sensitive']], d.profile.skinType)}</div></fieldset>
       <fieldset><legend>How does your skin react to sun? <small>(phototype, self-reported)</small></legend>${radio('phototype', [
         ['I', 'I · Always burns, never tans'], ['II', 'II · Burns easily, tans a little'], ['III', 'III · Sometimes burns, tans gradually'],
@@ -85,11 +123,10 @@ const STEPS = [
       ], d.profile.phototype)}</fieldset>
       <fieldset><legend>Your climate <small>(for UV and humidity)</small></legend><div class="chips">${radio('climate', [['temperate', 'Temperate'], ['hot-humid', 'Hot & humid'], ['hot-dry', 'Hot & dry'], ['cold', 'Cold']], d.profile.climate)}</div></fieldset>`,
     read: (f, d) => {
-      d.profile.ageRange = f.ageRange?.value || '';
       d.profile.skinType = f.skinType?.value || '';
       d.profile.phototype = f.phototype?.value || '';
       d.profile.climate = f.climate?.value || '';
-      return d.profile.skinType && d.profile.ageRange ? null : 'Please choose your age range and skin type.';
+      return d.profile.skinType ? null : 'Please choose your skin type.';
     },
   },
   {
@@ -132,7 +169,7 @@ const STEPS = [
         ${PRESCRIPTIONS.map((r) => check(`rx_${r.id}`, r.label, d.concerns.prescriptions.includes(r.id))).join('')}
       </fieldset>
       <label class="field">What have you tried before? <small>(optional)</small><input name="previous" maxlength="200" value="${esc(d.concerns.previous)}"></label>
-      ${check('pregnant', 'I am pregnant or trying to conceive', d.concerns.pregnant)}
+      ${check('pregnant', 'I am pregnant or trying to conceive', d.concerns.pregnant, 'Optional. Used only to leave out ingredients to avoid in pregnancy.')}
       ${check('rxQuestion', 'I have questions about acne medication', d.safety.rxQuestion)}
       ${check('hormonalSigns', 'Irregular periods or unusual hair growth', d.concerns.hormonalSigns, 'other hormonal signs')}`,
     read: (f, d) => {
@@ -148,16 +185,6 @@ const STEPS = [
     title: 'Safety check',
     body: (d) => `<p>These questions are checked by fixed rules, not by AI. Tick anything that applies today.</p>${safetyChecks(d.safety)}`,
     read: (f, d) => { readSafety(f, d.safety); return null; },
-  },
-  {
-    title: 'Your privacy',
-    body: (d) => `
-      <ul class="bullets">
-        <li>Photos are analysed on your phone. Only scores are saved.</li>
-        <li>Your passport stays on this device. Export or delete it any time in one tap.</li>
-      </ul>
-      ${check('keepPhotos', 'Keep my scan photos to compare later', d.settings.keepPhotos, 'Off by default. Stored only on this device.')}`,
-    read: (f, d) => { d.settings.keepPhotos = f.keepPhotos.checked; return null; },
   },
 ];
 
@@ -379,7 +406,30 @@ function wireChart() {
 
 // ---------------- Scan ----------------
 
+// Demo profiles (synthetic data) and passports made before consent existed must consent
+// before the user's own photos or health answers are processed.
+function consentGate(next) {
+  if (P.consent?.healthData) return false;
+  html(`
+  <section>
+    <h2>Before you use your own photos</h2>
+    ${P.demo ? '<p class="note">You are in the demo profile. Its data is made up, but a photo you take now is real health information.</p>' : ''}
+    <form id="f" novalidate>${consentBlock(P)}<p class="error" id="err" role="alert"></p>
+      <button class="btn primary" type="submit">Continue</button></form>
+  </section>`);
+  document.getElementById('f').onsubmit = (e) => {
+    e.preventDefault();
+    const err = readConsent(e.target.elements, P);
+    if (err) { document.getElementById('err').textContent = err; return; }
+    persist();
+    render();
+    if (next) next();
+  };
+  return true;
+}
+
 function scan() {
+  if (consentGate()) return;
   html(`
   <section>
     <h2>${P.scans.length ? 'Progress scan' : 'Baseline scan'}</h2>
@@ -391,6 +441,7 @@ function scan() {
     <div id="stage"></div>
   </section>`);
   document.getElementById('file').onchange = (e) => e.target.files[0] && handlePhoto(e.target.files[0]);
+  warmUp();
 }
 
 async function handlePhoto(file) {
@@ -409,8 +460,17 @@ async function handlePhoto(file) {
       <small>Brightness ${q.brightness} · sharpness ${q.sharpness} · glare ${(q.clipped * 100).toFixed(1)}%</small></div>`;
     return;
   }
-  const auto = await detectLesions(ctx.getImageData(0, 0, cw, ch));
-  tagLesions(stage, cv, q, auto || []);
+  // Higher-resolution copy for the detector and for reviewing small spots.
+  const hs = Math.min(1, 1024 / Math.max(img.width, img.height));
+  const hi = document.createElement('canvas');
+  hi.width = Math.round(img.width * hs); hi.height = Math.round(img.height * hs);
+  hi.getContext('2d', { willReadFrequently: true }).drawImage(img, 0, 0, hi.width, hi.height);
+  let det = null, detError = null;
+  if (await detectorInfo()) {
+    stage.innerHTML = '<p class="busy">Photo OK. Counting spots on your phone…</p>';
+    try { det = await detectLesions(hi); } catch (e) { detError = e.message; }
+  }
+  tagLesions(stage, hi, q, det, detError);
 }
 
 function loadImage(file) {
@@ -422,11 +482,20 @@ function loadImage(file) {
   });
 }
 
-function tagLesions(stage, photo, q, markers) {
+function tagLesions(stage, photo, q, det, detError) {
   let type = 'papule';
+  const markers = det ? det.markers.map((m) => ({ ...m })) : [];
+  const edits = { removed: 0, added: 0, retyped: 0 };
+  const intro = det
+    ? `<div class="note"><b>The detector found ${det.markers.length} spot${det.markers.length === 1 ? '' : 's'}</b> in ${(det.ms / 1000).toFixed(1)} s, on your phone.
+       Dashed circles are its suggestions${det.markers.some((m) => m.typeSource === 'redness') ? ' (type guessed from redness)' : ''}. Check them:
+       <ul><li>Tap empty skin to add a spot of the selected type.</li><li>Tap a spot to change it to the selected type.</li><li>Tap a spot that already has the selected type to remove it.</li></ul>
+       <small>Model ${esc(det.meta.version)} · counts are within ±${esc(det.meta.count?.mae ?? '?')} spots on average in testing. Not a diagnosis.</small></div>`
+    : `<p><b>Tap each spot</b> to count it. Tap a marker again to remove it.</p>
+       <p class="fine">${detError ? `The detector couldn't run (${esc(detError)}), so counting is manual.` : 'No detector model is installed yet, so counting is manual.'}</p>`;
   stage.innerHTML = `
     <div class="ok-pill">Photo quality OK · redness index ${q.redness ?? '–'}</div>
-    <p><b>Tap each spot</b> to count it. Tap a marker again to remove it. <small>(In the full product a lesion-detection model pre-fills these; you confirm.)</small></p>
+    ${intro}
     <div class="types" role="radiogroup">${LESION_TYPES.map((t) => `<button type="button" role="radio" data-t="${t.id}" aria-checked="${t.id === type}"><i style="background:${t.color}">${t.short}</i>${t.label}</button>`).join('')}</div>
     <div class="canvas-wrap"><canvas id="tagcv"></canvas><div class="oval"></div></div>
     <div class="counts" id="counts"></div>
@@ -434,14 +503,18 @@ function tagLesions(stage, photo, q, markers) {
   const cv = document.getElementById('tagcv');
   cv.width = photo.width; cv.height = photo.height;
   const ctx = cv.getContext('2d');
+  const k = cv.width / 480; // keep markers the same on-screen size at any resolution
   const draw = () => {
     ctx.drawImage(photo, 0, 0);
     for (const m of markers) {
       const t = LESION_TYPES.find((x) => x.id === m.type);
-      ctx.beginPath(); ctx.arc(m.x * cv.width, m.y * cv.height, 9, 0, Math.PI * 2);
-      ctx.lineWidth = 3; ctx.strokeStyle = '#fff'; ctx.stroke();
-      ctx.lineWidth = 2; ctx.strokeStyle = t.color; ctx.stroke();
+      const r = Math.max(9 * k, ((m.w || 0) * cv.width) / 2 + 3 * k);
+      ctx.setLineDash(m.auto && !m.edited ? [4 * k, 3 * k] : []);
+      ctx.beginPath(); ctx.arc(m.x * cv.width, m.y * cv.height, r, 0, Math.PI * 2);
+      ctx.lineWidth = 3 * k; ctx.strokeStyle = '#fff'; ctx.stroke();
+      ctx.lineWidth = 2 * k; ctx.strokeStyle = t.color; ctx.stroke();
     }
+    ctx.setLineDash([]);
     const c = countLesions(markers);
     document.getElementById('counts').innerHTML = LESION_TYPES.map((t) => `<span><i style="background:${t.color}"></i>${t.short} ${c[t.id]}</span>`).join('');
   };
@@ -452,16 +525,22 @@ function tagLesions(stage, photo, q, markers) {
   cv.addEventListener('pointerdown', (e) => {
     const r = cv.getBoundingClientRect();
     const mx = (e.clientX - r.left) / r.width, my = (e.clientY - r.top) / r.height;
-    const near = markers.findIndex((m) => Math.hypot((m.x - mx) * r.width, (m.y - my) * r.height) < 14);
-    if (near >= 0) markers.splice(near, 1); else markers.push({ x: mx, y: my, type });
+    const near = markers.findIndex((m) => Math.hypot((m.x - mx) * r.width, (m.y - my) * r.height) < 16);
+    if (near < 0) { markers.push({ x: mx, y: my, type }); edits.added++; }
+    else if (markers[near].type !== type) { markers[near].type = type; markers[near].edited = true; edits.retyped++; }
+    else { if (markers[near].auto) edits.removed++; else edits.added--; markers.splice(near, 1); }
     draw();
   });
   document.getElementById('save').onclick = () => {
     const entry = {
       id: String(Date.now()), date: new Date(store.now()).toISOString(), zone: 'face',
       quality: { brightness: q.brightness, sharpness: q.sharpness, clipped: q.clipped },
-      redness: q.redness, counts: countLesions(markers), markers, method: 'user-tagged',
+      redness: q.redness, counts: countLesions(markers),
+      markers: markers.map(({ x, y, w, h, type: t, auto, score, edited }) => ({ x: +x.toFixed(4), y: +y.toFixed(4), w, h, type: t, auto, score, edited })),
+      method: det ? 'model+user' : 'user-tagged',
     };
+    // Feedback signal: how much the user corrected the model (future training labels, with consent).
+    if (det) entry.model = { version: det.meta.version, detected: det.markers.length, ms: det.ms, ...edits };
     if (P.settings.keepPhotos) {
       const small = document.createElement('canvas');
       const s = 320 / Math.max(photo.width, photo.height);
@@ -488,15 +567,16 @@ function tagLesions(stage, photo, q, markers) {
 // ---------------- Check-in ----------------
 
 function checkin() {
+  if (consentGate()) return;
   html(`
   <section>
     <h2>2-week check-in</h2>
     <form id="f">
-      <label class="field">Midday oiliness <output id="o1">5</output>/10<input type="range" name="oiliness" min="0" max="10" value="5" oninput="o1.value=value"></label>
-      <label class="field">Stinging or burning <output id="o2">0</output>/10<input type="range" name="stinging" min="0" max="10" value="0" oninput="o2.value=value"></label>
+      <label class="field">Midday oiliness <output id="o1">5</output>/10<input type="range" name="oiliness" min="0" max="10" value="5"></label>
+      <label class="field">Stinging or burning <output id="o2">0</output>/10<input type="range" name="stinging" min="0" max="10" value="0"></label>
       <label class="field">New spots this week<input type="number" name="newSpots" min="0" max="99" value="0" inputmode="numeric"></label>
-      <label class="field">Days a week you used the routine <output id="o3">6</output>/7<input type="range" name="adherence" min="0" max="7" value="6" oninput="o3.value=value"></label>
-      <label class="field">How much does your skin bother you day to day? <output id="o4">3</output>/10<input type="range" name="qol" min="0" max="10" value="3" oninput="o4.value=value"></label>
+      <label class="field">Days a week you used the routine <output id="o3">6</output>/7<input type="range" name="adherence" min="0" max="7" value="6"></label>
+      <label class="field">How much does your skin bother you day to day? <output id="o4">3</output>/10<input type="range" name="qol" min="0" max="10" value="3"></label>
       ${check('irritation', 'Redness, peeling or tightness after products', false)}
       <h3>Safety check</h3>
       ${safetyChecks({})}
@@ -505,6 +585,9 @@ function checkin() {
     </form>
     <div id="out"></div>
   </section>`);
+  document.querySelectorAll('#f input[type=range]').forEach((r) => {
+    r.addEventListener('input', () => { r.previousElementSibling.value = r.value; });
+  });
   document.getElementById('f').onsubmit = (e) => {
     e.preventDefault();
     const f = e.target.elements;
@@ -574,21 +657,92 @@ function passport() {
     <div class="card"><h3>Outcomes</h3><table class="kv">
       ${row('Check-ins', P.checkins.length)}${row('Average adherence', P.checkins.length ? `${(P.checkins.reduce((s, c) => s + c.adherence, 0) / P.checkins.length).toFixed(1)} days/week` : '')}
       ${row('Irritation reports', P.checkins.filter((c) => c.irritation || c.stinging >= 6).length)}${row('Escalations', P.escalations.length)}</table></div>
-    <div class="card"><h3>Privacy</h3>
-      <label class="choice"><input type="checkbox" id="kp" ${P.settings.keepPhotos ? 'checked' : ''}><span>Keep scan photos on this device</span></label>
-      <div class="row"><button class="btn ghost" id="export">Export passport (JSON)</button><button class="btn danger" id="del">Delete my passport</button></div></div>
+    <div class="card"><h3>Privacy and your rights</h3>
+      <p class="fine">${P.consent ? `Consent given ${fmtDate(P.consent.date)} (privacy notice version ${esc(P.consent.noticeVersion)})${P.consent.guardian ? ', with a parent or guardian' : ''}.` : P.demo ? 'Demo profile: made-up data. You\'ll be asked for consent before using your own photos.' : 'No consent recorded yet.'}
+        Stored only in this browser on this phone. <a href="#/privacy">Privacy notice</a></p>
+      <label class="choice"><input type="checkbox" id="kp" ${P.settings.keepPhotos ? 'checked' : ''}><span>Keep scan photos on this phone<small>Turning this off deletes stored photos now.</small></span></label>
+      <div class="row"><button class="btn ghost" id="export">Download my data</button><button class="btn danger" id="del">Delete everything</button></div>
+      <p class="fine">Deleting erases your passport, photos and consent from this phone. It can't be undone.</p></div>
     <div class="card demo"><h3>Demo tools</h3><p class="fine">For pitching: move the app clock forward to simulate the 2-week loop.</p>
       <div class="row"><button class="btn ghost" id="adv">+14 days</button><button class="btn ghost" id="reset">Reset clock</button></div></div>
   </section>`);
   document.getElementById('kp').onchange = (e) => {
     P.settings.keepPhotos = e.target.checked;
     if (!e.target.checked) P.scans.forEach((s) => delete s.photo);
+    if (P.consent) P.consent = { ...P.consent, keepPhotos: e.target.checked, photosChanged: new Date().toISOString() };
     persist(); render();
   };
-  document.getElementById('export').onclick = () => store.exportJson(P);
-  document.getElementById('del').onclick = () => { store.wipe(); P = null; go('/welcome'); };
+  document.getElementById('export').onclick = () => {
+    if (window.confirm('The file contains your skin and health information. Keep it somewhere private. Download it?')) store.exportJson(P);
+  };
+  document.getElementById('del').onclick = () => {
+    if (!window.confirm('Delete your skin passport, photos and consent from this phone? This can\'t be undone.')) return;
+    store.wipe(); P = null; go('/welcome');
+  };
   document.getElementById('adv').onclick = () => { store.advanceClock(14); render(); };
   document.getElementById('reset').onclick = () => { localStorage.removeItem('skinova.clockOffsetDays'); render(); };
+}
+
+// ---------------- Privacy notice (GDPR Art. 12–14) ----------------
+
+function privacy() {
+  html(`
+  <section class="notice">
+    <h2>Privacy notice</h2>
+    <p class="fine">Version ${store.PRIVACY_VERSION}. Skinova is a student concept prototype for L'Oréal Brandstorm 2027. It is not an official La Roche-Posay or L'Oréal service.</p>
+
+    <h3>The short version</h3>
+    <ul class="bullets">
+      <li>Everything you enter and every photo you take is processed <b>only on your phone</b>, in this browser.</li>
+      <li>Nothing is sent to us or to anyone else. There is no account, no cloud storage, no analytics, no advertising and no tracking cookies.</li>
+      <li>You can download or delete all of it at any time in <b>Passport → Privacy and your rights</b>.</li>
+    </ul>
+
+    <h3>What Skinova processes</h3>
+    <ul class="bullets">
+      <li>Profile: age range, skin type, self-reported sun reaction (phototype), climate.</li>
+      <li>Health information (special-category data under GDPR Art. 9): skin concern, spot counts, redness, treatments and prescriptions, optional pregnancy status, safety answers, check-in answers.</li>
+      <li>Photos: analysed on the phone, then discarded. They are kept only if you switch on “keep my scan photos”.</li>
+      <li>Your consent record: date, privacy notice version and choices.</li>
+    </ul>
+    <p>Skinova does not try to identify you from your face. It does not guess your ethnicity, and it does not use your photos to build a biometric template.</p>
+
+    <h3>Why, and on what legal basis</h3>
+    <p>To build your skin passport, suggest a cosmetic routine, track progress against your own baseline and tell you when to see a dermatologist. The legal basis is your <b>explicit consent</b> (GDPR Art. 6(1)(a) and Art. 9(2)(a)). Photo storage has its own separate, optional consent.</p>
+
+    <h3>Where it is stored, and for how long</h3>
+    <p>In this browser's local storage on your phone, until you delete it. Deleting the app's data, using “Delete everything” or clearing your browser's site data erases it. We cannot see it, recover it or delete it for you, because we never receive it.</p>
+    <p>Storing the passport on your phone is strictly necessary for the service you asked for (ePrivacy Directive Art. 5(3)), so no cookie banner is needed. Skinova sets no cookies.</p>
+
+    <h3>Who else receives data</h3>
+    <p>No one receives your passport or photos. The app's files are delivered by its hosting provider, GitHub Pages (GitHub, Inc., USA). Like any website host, it receives your IP address and browser details when the files load. GitHub is certified under the EU–US Data Privacy Framework. The app loads nothing from any other site: no fonts, CDNs, analytics or ads.</p>
+
+    <h3>Automated suggestions and AI</h3>
+    <ul class="bullets">
+      <li>Routine changes and “see a dermatologist” advice come from fixed, published rules (see Learn). They are suggestions, not decisions about you, and you can always ask a doctor or pharmacist.</li>
+      <li>An AI model may count spots on your photo. It runs on your phone, you check and correct every result, and it never diagnoses.</li>
+    </ul>
+
+    <h3>Children</h3>
+    <p>Skinova is for people aged 13 and over. If you are 13–15, a parent or guardian must agree before you use it.</p>
+
+    <h3>Your rights</h3>
+    <p>Under the GDPR you have these rights:</p>
+    <ul class="bullets">
+      <li>See your data (Passport) and get a copy of it (Download my data).</li>
+      <li>Correct it: redo a scan or check-in.</li>
+      <li>Delete it (Delete everything).</li>
+      <li>Withdraw consent at any time by deleting. This doesn't affect what was processed before.</li>
+      <li>Complain to your national data protection authority.</li>
+    </ul>
+
+    <h3>Not medical advice</h3>
+    <p>Skinova is not a medical device and does not diagnose. For anything worrying, see a doctor or pharmacist.</p>
+
+    <h3>Contact</h3>
+    <p>The project team, through the project's GitHub repository. A launched product would name its data controller and data protection officer here.</p>
+    <a class="btn ghost" href="#/${P ? 'passport' : 'welcome'}">Back</a>
+  </section>`);
 }
 
 // ---------------- Learn ----------------
@@ -608,11 +762,27 @@ function learn() {
     <div class="scroll"><table><tr><th>Active</th><th>EU status</th><th>App can adjust?</th></tr>
     ${ACTIVES.map((a) => `<tr><td>${a.active}</td><td>${a.status}</td><td>${a.app}</td></tr>`).join('')}</table></div>
     <p class="fine">EU limits are from the project brief and still to be verified against CosIng and the current Annexes.</p>
+    <h3>Lesion detector</h3>
+    <div class="card" id="modelcard"><p class="fine">Checking for an installed model…</p></div>
     <h3>What a phone can and can't measure</h3>
     <ul class="bullets"><li>Can: lesion counts and types, redness vs your own baseline, visible marks, texture.</li>
     <li>Can't: barrier function, hydration, sebum quantity, anything diagnostic. A pharmacy device can add those later.</li></ul>
     ${P ? '' : '<a class="btn primary" href="#/welcome">Back</a>'}
   </section>`);
+  detectorInfo().then((m) => {
+    const el = document.getElementById('modelcard');
+    if (!el) return;
+    el.innerHTML = m ? `
+      <p>An AI model counts spots on your photo <b>on your phone</b>; you check and correct every result. It never diagnoses.</p>
+      <table class="kv">
+        <tr><th>Model</th><td>${esc(m.arch)} · version ${esc(m.version)}</td></tr>
+        <tr><th>Trained on</th><td>${esc(m.dataset)} (${esc(m.n_train)} photos; tested on ${esc(m.n_val)})</td></tr>
+        <tr><th>Count error</th><td>±${esc(m.count?.mae)} spots on average (typical photo: ${esc(m.count?.mean_true)} spots)</td></tr>
+        <tr><th>Detection</th><td>precision ${esc(m.metrics?.precision)}, recall ${esc(m.metrics?.recall)}, mAP50 ${esc(m.metrics?.mAP50)}</td></tr>
+        <tr><th>Limits</th><td>${esc(m.skin_tone_note)}</td></tr>
+      </table>`
+      : '<p>No detector model is installed yet: spots are counted by tapping. Train one with <code>training/train_acne_detector.ipynb</code>.</p>';
+  });
 }
 
 // ---------------- Demo data (runs through the real rules engine) ----------------
@@ -620,6 +790,7 @@ function learn() {
 function buildDemo() {
   store.wipe();
   const p = store.newPassport();
+  p.demo = true; // synthetic data; consent is asked before any real photo or answer is used
   Object.assign(p.profile, { ageRange: '18-24', skinType: 'oily', phototype: 'IV', climate: 'hot-humid' });
   Object.assign(p.concerns, { main: 'acne', duration: '3-12m', triggers: ['stress', 'sport/sweat'] });
   Object.assign(p.selfEstimate, { redSpots: 'several', comedones: 'many', marks: true });

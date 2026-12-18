@@ -1,6 +1,8 @@
 // Browser test runner for the rule layer and image analysis. Open tests.html.
 import { acneGrade, assess, computeProgress, adapt, initialPlan, buildRoutine, emptyCounts } from './rules.js';
-import { analyseImage } from './analysis.js';
+import { analyseImage, localRedness } from './analysis.js';
+import { letterboxGeometry, toTensor, decodeYolo, nms, appType, suggestType } from './detector.js';
+import { consentRecord, PRIVACY_VERSION } from './store.js';
 
 const results = [];
 const test = (name, fn) => {
@@ -169,6 +171,49 @@ test('redness: redder skin scores higher', () => {
   const a = analyseImage(img(80, 80, () => [200, 160, 140])).redness;
   const b = analyseImage(img(80, 80, () => [210, 120, 115])).redness;
   ok(b > a, `${b} should be > ${a}`);
+});
+
+// --- detector maths
+test('letterbox: portrait fits height, centred', () => {
+  const g = letterboxGeometry(500, 1000, 1024);
+  eq([g.nw, g.nh, g.padX, g.padY], [512, 1024, 256, 0]);
+});
+test('toTensor: RGBA to CHW in [0,1]', () => {
+  const t = toTensor([255, 0, 51, 255], 1); // one pixel
+  ok(Math.abs(t[0] - 1) < 1e-6 && t[1] === 0 && Math.abs(t[2] - 0.2) < 1e-6);
+});
+test('decode: box maps back to source image and NMS keeps one', () => {
+  // 2 candidates of class 0 on the same spot + 1 below threshold; input 100px, source 200x100 (scale 0.5, padY 25)
+  const N = 3, nc = 1;
+  const d = new Float32Array((4 + nc) * N);
+  const set = (i, cx, cy, w, h, s) => { d[i] = cx; d[N + i] = cy; d[2 * N + i] = w; d[3 * N + i] = h; d[4 * N + i] = s; };
+  set(0, 50, 50, 10, 10, 0.9); set(1, 51, 50, 10, 10, 0.8); set(2, 20, 30, 4, 4, 0.1);
+  const geo = letterboxGeometry(200, 100, 100);
+  const out = decodeYolo(d, [1, 4 + nc, N], { conf: 0.25, iou: 0.45, geo, srcW: 200, srcH: 100 });
+  eq(out.length, 1);
+  ok(Math.abs(out[0].x - 0.5) < 1e-6 && Math.abs(out[0].y - 0.5) < 1e-6, JSON.stringify(out[0]));
+  ok(Math.abs(out[0].w - 0.1) < 1e-6 && Math.abs(out[0].h - 0.2) < 1e-6, JSON.stringify(out[0]));
+});
+test('decode: NMS keeps overlapping boxes of different classes', () => {
+  eq(nms([{ x1: 0, y1: 0, x2: 10, y2: 10, cls: 0, score: 0.9 }, { x1: 0, y1: 0, x2: 10, y2: 10, cls: 1, score: 0.8 }], 0.45).length, 2);
+});
+test('class names map to lesion types', () => {
+  eq(['Blackheads', 'papules', 'Pustule', 'cyst', 'fore', 'acne'].map(appType), ['comedone', 'papule', 'pustule', 'nodule', null, null]);
+});
+test('redness: red spot on skin suggests papule, skin-coloured spot comedone', () => {
+  const spot = (rgb) => img(60, 60, (x, y) => ((x - 30) ** 2 + (y - 30) ** 2 <= 25 ? rgb : [200, 160, 140]));
+  const box = { x: 0.5, y: 0.5, w: 10 / 60, h: 10 / 60 };
+  const red = localRedness(spot([200, 110, 110]), box);
+  const dark = localRedness(spot([120, 100, 90]), box);
+  eq(suggestType(red), 'papule', `red delta ${red}`);
+  eq(suggestType(dark), 'comedone', `dark delta ${dark}`);
+});
+
+// --- consent record
+test('consent record: explicit, versioned, separate photo choice', () => {
+  const c = consentRecord({ guardian: true, keepPhotos: false });
+  eq([c.healthData, c.guardian, c.keepPhotos, c.noticeVersion], [true, true, false, PRIVACY_VERSION]);
+  ok(!Number.isNaN(Date.parse(c.date)));
 });
 
 // --- report
