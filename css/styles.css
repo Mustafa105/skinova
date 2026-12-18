@@ -141,3 +141,6 @@ dl dd { margin: 2px 0 0; font-size: .9rem; }
 .tabbar a.active { color: var(--brand); font-weight: 700; }
 .clock { position: sticky; top: 0; z-index: 2; background: #fff6e6; color: var(--warn); text-align: center; font-size: .78rem; padding: 4px; }
 [hidden] { display: none !important; }
+.result-card h3 { margin: 4px 0 10px; color: var(--brand); }
+#fix { margin: 10px 0; }
+#fix[open] { background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); padding: 8px 12px; }

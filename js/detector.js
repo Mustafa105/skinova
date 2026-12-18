@@ -11,10 +11,14 @@ const META_URL = new URL('../models/model_meta.json', import.meta.url).href;
 const ORT_BASE = new URL('../vendor/ort/', import.meta.url).href;
 
 let metaPromise = null;
+// Test hook, only on a local dev server: lets the browser tests show the automatic-result
+// screen without a trained model. Never active on the deployed site.
+const testHook = () => (['localhost', '127.0.0.1'].includes(location.hostname) ? window.__skinovaTestDetection : null);
 let sessionPromise = null;
 
 /** Model card (model_meta.json), or null when no model is installed. */
 export function detectorInfo() {
+  if (testHook()) return Promise.resolve(testHook().meta);
   metaPromise ??= fetch(META_URL, { cache: 'no-cache' })
     .then((r) => (r.ok ? r.json() : null))
     .catch(() => null);
@@ -133,6 +137,7 @@ export const suggestType = (delta) => (delta != null && delta >= RED_SPOT_DELTA 
  * @returns {Promise<null | {markers, meta, ms}>} null when no model is installed
  */
 export async function detectLesions(canvas) {
+  if (testHook()) return testHook();
   const s = await getSession();
   if (!s) return null;
   const { ort, session, meta } = s;

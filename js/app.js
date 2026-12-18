@@ -1,6 +1,6 @@
 import { CONCERNS, PRESCRIPTIONS, LESION_TYPES, LEVELS, PATHWAYS, ACTIVES } from './content.js';
 import {
-  assess, initialPlan, buildRoutine, adapt, computeProgress, countLesions, inflammatory,
+  assess, initialPlan, buildRoutine, adapt, computeProgress, countLesions, inflammatory, acneGrade,
   daysBetween, OUTCOME_TEXT,
 } from './rules.js';
 import { analyseImage } from './analysis.js';
@@ -472,7 +472,7 @@ function scan() {
     <p>Same conditions every time, so your scans compare fairly.</p>
     ${captureMarkup()}
   </section>`);
-  wireCapture(saveScan, { settings: P.settings });
+  wireCapture(saveScan, { settings: P.settings, baselineRedness: P.scans[0]?.redness ?? null });
 }
 
 // Shared by the Scan screen and the optional photo step of the interview.
@@ -530,24 +530,56 @@ function loadImage(file) {
   });
 }
 
+// Plain-language summary of the automatic analysis (cosmetic wording; never a diagnosis).
+const GRADE_TEXT = [
+  'Clear skin: no active spots found',
+  'Almost clear: just a few spots',
+  'Mild breakouts: mostly blackheads and whiteheads',
+  'Moderate breakouts: several inflamed spots',
+  'Many inflamed spots: an expert check is a good idea',
+  'Deep lumps found: please see a dermatologist',
+];
+
 function tagLesions(stage, photo, q, det, detError, onDone, opts = {}) {
   let type = 'papule';
   const markers = det ? det.markers.map((m) => ({ ...m })) : [];
   const edits = { removed: 0, added: 0, retyped: 0 };
-  const intro = det
-    ? `<div class="note"><b>The detector found ${det.markers.length} spot${det.markers.length === 1 ? '' : 's'}</b> in ${(det.ms / 1000).toFixed(1)} s, on your phone.
-       Dashed circles are its suggestions${det.markers.some((m) => m.typeSource === 'redness') ? ' (type guessed from redness)' : ''}. Check them:
-       <ul><li>Tap empty skin to add a spot of the selected type.</li><li>Tap a spot to change it to the selected type.</li><li>Tap a spot that already has the selected type to remove it.</li></ul>
-       <small>Model ${esc(det.meta.version)} · counts are within ±${esc(det.meta.count?.mae ?? '?')} spots on average in testing. Not a diagnosis.</small></div>`
-    : `<p><b>Tap each spot</b> to count it. Tap a marker again to remove it.</p>
-       <p class="fine">${detError ? `The detector couldn't run (${esc(detError)}), so counting is manual.` : 'No detector model is installed yet, so counting is manual.'}</p>`;
-  stage.innerHTML = `
+  const typeButtons = `<div class="types" role="radiogroup">${LESION_TYPES.map((t) => `<button type="button" role="radio" data-t="${t.id}" aria-checked="${t.id === type}"><i style="background:${t.color}">${t.short}</i>${t.label}</button>`).join('')}</div>`;
+  const editHelp = '<ul class="fine"><li>Tap empty skin to add a spot of the selected type.</li><li>Tap a spot to change it to the selected type.</li><li>Tap a spot that already has the selected type to remove it.</li></ul>';
+  // With a model: the analysis is automatic and shown as a result; correcting it is optional.
+  // Without one: fall back to counting by tapping.
+  stage.innerHTML = det ? `
+    <div class="card result-card" id="analysis"></div>
+    <div class="canvas-wrap"><canvas id="tagcv"></canvas><div class="oval"></div></div>
+    <details id="fix"><summary>Something looks wrong? Correct the spots (optional)</summary>${editHelp}${typeButtons}</details>
+    <div class="counts" id="counts" hidden></div>
+    <div class="row"><button type="button" class="btn primary" id="save">${opts.saveLabel || 'Save my result'}</button></div>`
+    : `
     <div class="ok-pill">Photo quality OK · redness index ${q.redness ?? '–'}</div>
-    ${intro}
-    <div class="types" role="radiogroup">${LESION_TYPES.map((t) => `<button type="button" role="radio" data-t="${t.id}" aria-checked="${t.id === type}"><i style="background:${t.color}">${t.short}</i>${t.label}</button>`).join('')}</div>
+    <p class="note">${detError ? `Automatic analysis couldn't run (${esc(detError)}).` : 'Automatic analysis isn\'t switched on yet in this version.'} Tap each spot to count it.</p>
+    ${editHelp}${typeButtons}
     <div class="canvas-wrap"><canvas id="tagcv"></canvas><div class="oval"></div></div>
     <div class="counts" id="counts"></div>
     <div class="row"><button type="button" class="btn primary" id="save">${opts.saveLabel || 'Save scan'}</button></div>`;
+  const baselineRedness = opts.baselineRedness ?? null;
+  const renderAnalysis = () => {
+    const box = document.getElementById('analysis');
+    if (!box) return;
+    const c = countLesions(markers);
+    const g = acneGrade(c);
+    const red = q.redness != null && baselineRedness != null ? +(q.redness - baselineRedness).toFixed(1) : null;
+    box.innerHTML = `
+      <p class="eyebrow">Your skin analysis</p>
+      <h3>${GRADE_TEXT[g]}</h3>
+      <div class="kpis">
+        <div><small>Inflamed spots</small><b>${inflammatory(c)}</b></div>
+        <div><small>Blackheads/whiteheads</small><b>${c.comedone}</b></div>
+        <div><small>Marks</small><b>${c.mark}</b></div>
+      </div>
+      ${c.nodule ? `<p class="status status-stalled">Possible deep lumps found (${c.nodule}). The app will suggest seeing a dermatologist.</p>` : ''}
+      <p class="fine">Redness index ${q.redness ?? '–'}${red != null ? ` (${red > 0 ? '+' : ''}${red} vs your first scan)` : ''}.
+        Analysed on your phone in ${(det.ms / 1000).toFixed(1)} s by an AI model; counts are usually within ±${esc(det.meta.count?.mae ?? '?')} spots. This is not a diagnosis.</p>`;
+  };
   const cv = document.getElementById('tagcv');
   cv.width = photo.width; cv.height = photo.height;
   const ctx = cv.getContext('2d');
@@ -565,6 +597,7 @@ function tagLesions(stage, photo, q, det, detError, onDone, opts = {}) {
     ctx.setLineDash([]);
     const c = countLesions(markers);
     document.getElementById('counts').innerHTML = LESION_TYPES.map((t) => `<span><i style="background:${t.color}"></i>${t.short} ${c[t.id]}</span>`).join('');
+    renderAnalysis();
   };
   draw();
   stage.querySelectorAll('.types button').forEach((b) => {
@@ -572,6 +605,7 @@ function tagLesions(stage, photo, q, det, detError, onDone, opts = {}) {
   });
   cv.addEventListener('pointerdown', (e) => {
     const r = cv.getBoundingClientRect();
+    if (det && !document.getElementById('fix').open) return; // automatic result: view only unless correcting
     const mx = (e.clientX - r.left) / r.width, my = (e.clientY - r.top) / r.height;
     const near = markers.findIndex((m) => Math.hypot((m.x - mx) * r.width, (m.y - my) * r.height) < 16);
     if (near < 0) { markers.push({ x: mx, y: my, type }); edits.added++; }
@@ -580,6 +614,7 @@ function tagLesions(stage, photo, q, det, detError, onDone, opts = {}) {
     draw();
   });
   document.getElementById('save').onclick = () => {
+    if (!det && markers.length === 0 && !window.confirm('You didn\'t mark any spots. Save this photo as clear skin?')) return;
     const entry = {
       id: String(Date.now()), date: new Date(store.now()).toISOString(), zone: 'face',
       quality: { brightness: q.brightness, sharpness: q.sharpness, clipped: q.clipped },
