@@ -1,4 +1,4 @@
-import { CONCERNS, PRESCRIPTIONS, LESION_TYPES, LEVELS, PATHWAYS, ACTIVES } from './content.js';
+import { PRODUCTS, CONCERNS, PRESCRIPTIONS, LESION_TYPES, LEVELS, PATHWAYS, ACTIVES } from './content.js';
 import {
   assess, initialPlan, buildRoutine, adapt, computeProgress, countLesions, inflammatory, acneGrade,
   daysBetween, OUTCOME_TEXT,
@@ -303,16 +303,34 @@ function result() {
 
 // ---------------- Refer ----------------
 
+// Reasons that by themselves send someone to a doctor (the rest describe the spots).
+const isReferReason = (r) => /dermatologist|infection|week 8/i.test(r);
+
+// Gentle care with pictures, for while someone waits for a doctor.
+function gentleCareCard() {
+  const items = [
+    ['tolerianeCleanser', 'Cleanse', 'Morning and evening', 'Fragrance-free and gentle: cleans without irritating.'],
+    ['cicaplast', 'Soothe', 'On irritated areas', 'Calms and protects the skin barrier.'],
+    ['anthelios', 'Protect', 'Every morning', 'SPF 50+: sun makes redness and marks worse.'],
+  ];
+  return `<div class="card essentials"><h3>Gentle care until your appointment</h3>
+    <p class="fine">Nothing active or exfoliating until a doctor has seen your skin.</p>
+    <ul>${items.map(([id, stepName, when, why]) => `
+      <li>${productPicture(id)}<div><small>${stepName} · ${when}</small><b>${esc(PRODUCTS[id].name)}</b><p>${why}</p></div></li>`).join('')}
+    </ul></div>`;
+}
+
 function refer() {
   const a = assess(P, store.now());
   html(`
   <section>
     <div class="alert"><h2>Please see a dermatologist</h2><p>This needs a doctor's eyes. The app won't suggest a treatment routine for it.</p></div>
     <h3>Why</h3>
-    <ul class="bullets">${[...a.redFlags.map((f) => f.text), ...a.reasons].map((r) => `<li>${esc(r)}</li>`).join('')}</ul>
-    <h3>Until your appointment</h3>
+    <ul class="bullets">${[...a.redFlags.map((f) => f.text), ...a.reasons.filter(isReferReason)].map((r) => `<li>${esc(r)}</li>`).join('')}</ul>
+    ${a.redFlags.length && !a.reasons.some(isReferReason) && a.reasons[0] ? `<p class="fine">Your skin otherwise: ${esc(a.reasons[0])} The app sends you to a doctor because of the warning sign above, not because of your spots.</p>` : ''}
+    ${gentleCareCard()}
+    <h3>Good to know</h3>
     <ul class="bullets">
-      <li>Gentle care only: Toleriane cleanser, Cicaplast Baume B5+ on irritated areas, Anthelios SPF 50+.</li>
       <li>Don't squeeze, pick or scrub.</li>
       <li>Take your skin passport to the appointment: it shows your scans and what you have used.</li>
       <li>If you have a fever, severe pain or a spreading rash, seek care today.</li>
