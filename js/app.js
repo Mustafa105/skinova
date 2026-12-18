@@ -535,7 +535,7 @@ function loadImage(file) {
 const ANALYSIS = [
   { title: 'Clear skin', advice: 'No signs of acne on this photo. Keep cleansing gently and use sunscreen every day.' },
   { title: 'A few blemishes', advice: 'A few spots are normal. A simple routine helps keep pores clear.' },
-  { title: 'Signs of acne: mild', advice: 'This pattern is typical of acne-prone skin, mostly blackheads and whiteheads. Your routine targets it. If it doesn\'t improve within 8 weeks, a dermatologist or pharmacist can confirm it.' },
+  { title: 'Signs of acne: mild', advice: 'This pattern is typical of mild acne. Your routine targets it. If it doesn\'t improve within 8 weeks, a dermatologist or pharmacist can confirm it.' },
   { title: 'Signs of acne: moderate', advice: 'This pattern is typical of acne with several inflamed spots (pimples). Your routine can help, but a dermatologist should confirm it and can add treatment if needed.' },
   { title: 'Signs of acne: many inflamed spots', advice: 'There are many inflamed spots. Please book a dermatologist to confirm it: prescription treatment often works best at this stage, and your routine can support it.' },
   { title: 'Deep lumps found: please see a dermatologist', advice: 'Deep, painful lumps can leave scars and need a doctor\'s assessment. Please book a dermatologist. Until then, use gentle care only.' },
@@ -582,7 +582,7 @@ function tagLesions(stage, photo, q, det, detError, onDone, opts = {}) {
       ${c.mark ? `<p>Post-acne marks: <b>${c.mark}</b>. They fade faster with daily sunscreen.</p>` : ''}
       ${red != null ? `<p>Redness: <b>${red > 0 ? '+' : ''}${red}</b> compared with your first scan.</p>` : ''}
       <div class="note"><b>Suggestion, not a diagnosis.</b> ${ANALYSIS[g].advice}</div>
-      <p class="fine">Analysed on your phone in ${(det.ms / 1000).toFixed(1)} s by an AI model trained on public acne photos; counts are usually within ±${esc(det.meta.count?.mae ?? '?')} spots. It only recognises acne. For any other skin worry, or a mole that changes, see a doctor.</p>`;
+      <p class="fine">Analysed on your phone in ${(det.ms / 1000).toFixed(1)} s by an AI model trained on public acne photos; counts are usually within ±${det.meta.count?.mae != null ? Math.round(det.meta.count.mae) : '?'} spots. It only recognises acne. For any other skin worry, or a mole that changes, see a doctor.</p>`;
   };
   const cv = document.getElementById('tagcv');
   cv.width = photo.width; cv.height = photo.height;

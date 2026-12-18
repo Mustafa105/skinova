@@ -1,0 +1,29 @@
+{
+  "version": "20261218-1324",
+  "arch": "yolov8n",
+  "format": "onnx",
+  "imgsz": 1024,
+  "names": [
+    "acne"
+  ],
+  "conf": 0.1,
+  "iou": 0.45,
+  "metrics": {
+    "mAP50": 0.357,
+    "mAP50_95": 0.093,
+    "precision": 0.44,
+    "recall": 0.432
+  },
+  "count": {
+    "conf": 0.1,
+    "mae": 3.92,
+    "mean_true": 12.8,
+    "pearson_r": 0.924,
+    "within_20pct": 0.636
+  },
+  "n_train": 1166,
+  "n_val": 291,
+  "dataset": "ACNE04 (Wu et al., ICCV 2019)",
+  "licence": "ACNE04: free for academic use only. YOLOv8: AGPL-3.0.",
+  "skin_tone_note": "Training images do not cover all skin tones (ACNE04 is East Asian patients). Accuracy per skin-tone group is not measured yet."
+}
