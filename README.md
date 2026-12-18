@@ -54,8 +54,8 @@ sw.js, manifest       installable PWA, works offline
 
 ## Training the lesion detector
 
-1. Open `training/train_acne_detector.ipynb` in Google Colab (File → Upload notebook, or open it from GitHub).
-2. Runtime → Change runtime type → **T4 GPU**. Read the licence cell and set `I_ACCEPT_ACADEMIC_USE_ONLY = True`.
+1. **[Open the notebook in Google Colab](https://colab.research.google.com/github/Mustafa105/skinova/blob/main/training/train_acne_detector.ipynb)** (signed in with your Google account), then **File → Save a copy in Drive** so your changes are kept.
+2. Runtime → Change runtime type → **T4 GPU** → Save. In the licence cell, change `False` to `True` (academic / non-commercial use only).
 3. Runtime → Run all (about 1–2 hours). It downloads ACNE04, trains YOLOv8-nano at 1024 px, picks the confidence threshold that counts spots best, and reports detection and counting accuracy.
 4. It downloads `skinova-model.zip`. Put `acne-detector.onnx` and `model_meta.json` in `models/`, commit and push.
 

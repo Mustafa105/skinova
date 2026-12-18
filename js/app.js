@@ -184,7 +184,7 @@ const STEPS = [
     mount: (d) => {
       const drop = document.getElementById('dropPhoto');
       if (drop) { drop.onclick = () => { delete d.pendingScan; render(); }; return; }
-      wireCapture((entry) => { d.pendingScan = entry; render(); }, { settings: d.settings, saveLabel: 'Use these counts' });
+      wireCapture((entry) => { d.pendingScan = entry; render(); }, { settings: d.settings, saveLabel: 'Use this result', skinType: d.profile.skinType });
     },
     read: () => null,
     nextLabel: (d) => (d.pendingScan ? 'Next' : 'Skip this step'),
@@ -472,7 +472,7 @@ function scan() {
     <p>Same conditions every time, so your scans compare fairly.</p>
     ${captureMarkup()}
   </section>`);
-  wireCapture(saveScan, { settings: P.settings, baselineRedness: P.scans[0]?.redness ?? null });
+  wireCapture(saveScan, { settings: P.settings, baselineRedness: P.scans[0]?.redness ?? null, skinType: P.profile.skinType });
 }
 
 // Shared by the Scan screen and the optional photo step of the interview.
@@ -530,15 +530,17 @@ function loadImage(file) {
   });
 }
 
-// Plain-language summary of the automatic analysis (cosmetic wording; never a diagnosis).
-const GRADE_TEXT = [
-  'Clear skin: no active spots found',
-  'Almost clear: just a few spots',
-  'Mild breakouts: mostly blackheads and whiteheads',
-  'Moderate breakouts: several inflamed spots',
-  'Many inflamed spots: an expert check is a good idea',
-  'Deep lumps found: please see a dermatologist',
+// Plain-language result of the automatic analysis. Acne is the only condition the model is trained on,
+// so it is the only one it ever names; everything is a suggestion and points to a doctor to confirm.
+const ANALYSIS = [
+  { title: 'Clear skin', advice: 'No signs of acne on this photo. Keep cleansing gently and use sunscreen every day.' },
+  { title: 'A few blemishes', advice: 'A few spots are normal. A simple routine helps keep pores clear.' },
+  { title: 'Signs of acne: mild', advice: 'This pattern is typical of acne-prone skin, mostly blackheads and whiteheads. Your routine targets it. If it doesn\'t improve within 8 weeks, a dermatologist or pharmacist can confirm it.' },
+  { title: 'Signs of acne: moderate', advice: 'This pattern is typical of acne with several inflamed spots (pimples). Your routine can help, but a dermatologist should confirm it and can add treatment if needed.' },
+  { title: 'Signs of acne: many inflamed spots', advice: 'There are many inflamed spots. Please book a dermatologist to confirm it: prescription treatment often works best at this stage, and your routine can support it.' },
+  { title: 'Deep lumps found: please see a dermatologist', advice: 'Deep, painful lumps can leave scars and need a doctor\'s assessment. Please book a dermatologist. Until then, use gentle care only.' },
 ];
+const SKIN_LOOKS = { oily: 'oily-prone', combination: 'combination (oily T-zone)', normal: 'balanced', dry: 'dry-prone', sensitive: 'sensitive' };
 
 function tagLesions(stage, photo, q, det, detError, onDone, opts = {}) {
   let type = 'papule';
@@ -570,15 +572,17 @@ function tagLesions(stage, photo, q, det, detError, onDone, opts = {}) {
     const red = q.redness != null && baselineRedness != null ? +(q.redness - baselineRedness).toFixed(1) : null;
     box.innerHTML = `
       <p class="eyebrow">Your skin analysis</p>
-      <h3>${GRADE_TEXT[g]}</h3>
+      <h3>${ANALYSIS[g].title}</h3>
       <div class="kpis">
-        <div><small>Inflamed spots</small><b>${inflammatory(c)}</b></div>
+        <div><small>Inflamed spots (pimples)</small><b>${inflammatory(c)}</b></div>
         <div><small>Blackheads/whiteheads</small><b>${c.comedone}</b></div>
-        <div><small>Marks</small><b>${c.mark}</b></div>
+        <div><small>Deep lumps</small><b>${c.nodule}</b></div>
       </div>
-      ${c.nodule ? `<p class="status status-stalled">Possible deep lumps found (${c.nodule}). The app will suggest seeing a dermatologist.</p>` : ''}
-      <p class="fine">Redness index ${q.redness ?? '–'}${red != null ? ` (${red > 0 ? '+' : ''}${red} vs your first scan)` : ''}.
-        Analysed on your phone in ${(det.ms / 1000).toFixed(1)} s by an AI model; counts are usually within ±${esc(det.meta.count?.mae ?? '?')} spots. This is not a diagnosis.</p>`;
+      ${opts.skinType ? `<p>Skin looks: <b>${SKIN_LOOKS[opts.skinType] || esc(opts.skinType)}</b> <small>(from your answers; a phone camera can't measure oil or hydration)</small></p>` : ''}
+      ${c.mark ? `<p>Post-acne marks: <b>${c.mark}</b>. They fade faster with daily sunscreen.</p>` : ''}
+      ${red != null ? `<p>Redness: <b>${red > 0 ? '+' : ''}${red}</b> compared with your first scan.</p>` : ''}
+      <div class="note"><b>Suggestion, not a diagnosis.</b> ${ANALYSIS[g].advice}</div>
+      <p class="fine">Analysed on your phone in ${(det.ms / 1000).toFixed(1)} s by an AI model trained on public acne photos; counts are usually within ±${esc(det.meta.count?.mae ?? '?')} spots. It only recognises acne. For any other skin worry, or a mole that changes, see a doctor.</p>`;
   };
   const cv = document.getElementById('tagcv');
   cv.width = photo.width; cv.height = photo.height;
