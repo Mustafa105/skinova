@@ -190,12 +190,12 @@ const step = (key, how, why) => ({ key, product: PRODUCTS[key], how, why });
 
 export function buildRoutine(plan, passport) {
   const oily = ['oily', 'combination'].includes(passport.profile?.skinType);
-  const sensitive = passport.profile?.skinType === 'sensitive';
+  const gentle = isDryOrSensitive(passport); // dry or sensitive skin: gentle cleanser
   const am = [];
   const pm = [];
   const notes = [];
 
-  const baseCleanser = plan.gentleOnly || sensitive ? 'tolerianeCleanser' : 'effaclarGel';
+  const baseCleanser = plan.gentleOnly || gentle ? 'tolerianeCleanser' : 'effaclarGel';
   am.push(step(baseCleanser, 'Lukewarm water, 30 seconds, pat dry', 'Removes overnight sebum without stripping the barrier.'));
   if (plan.melaB3) am.push(step('melaB3', '2–3 drops on the whole face', 'Morning use, under sunscreen, to fade marks.'));
   const moist = plan.gentleOnly ? 'tolerianeMoist' : oily ? 'effaclarMat' : 'tolerianeMoist';

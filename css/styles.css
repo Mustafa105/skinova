@@ -144,3 +144,11 @@ dl dd { margin: 2px 0 0; font-size: .9rem; }
 .result-card h3 { margin: 4px 0 10px; color: var(--brand); }
 #fix { margin: 10px 0; }
 #fix[open] { background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); padding: 8px 12px; }
+.pack { flex: none; border-radius: 12px; }
+.essentials ul { list-style: none; padding: 0; margin: 8px 0 0; }
+.essentials li { display: flex; gap: 12px; align-items: flex-start; padding: 10px 0; border-top: 1px solid var(--line); }
+.essentials li:first-child { border-top: 0; }
+.essentials b { display: block; }
+.essentials small { color: var(--ink-2); text-transform: uppercase; letter-spacing: .03em; font-size: .72rem; }
+.essentials p { margin: 2px 0 0; font-size: .88rem; }
+.steps li .pack { align-self: flex-start; }

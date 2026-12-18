@@ -5,6 +5,7 @@ import {
 } from './rules.js';
 import { analyseImage } from './analysis.js';
 import { detectLesions, detectorInfo, warmUp } from './detector.js';
+import { productPicture, essentials } from './products.js';
 import * as store from './store.js';
 
 const $app = document.getElementById('app');
@@ -286,6 +287,7 @@ function result() {
     <h2>Your skin passport is ready</h2>
     ${levelBadge(a.level)}
     <ul class="bullets">${a.reasons.map((r) => `<li>${esc(r)}</li>`).join('')}</ul>
+    ${a.level === 0 ? essentialsCard(P.profile.skinType, 'Suggested everyday care') : ''}
     ${a.level === 2 ? '<div class="note">An expert check is offered at this level. If there\'s no progress by week 8, the app will refer you to a dermatologist.</div>' : ''}
     ${P.scans.length ? `
     <p class="note">Based on your photo: your counts are saved as your baseline, and every later scan is measured against it.</p>
@@ -530,11 +532,20 @@ function loadImage(file) {
   });
 }
 
+// Everyday essentials with pictures, for clear or almost-clear skin (no dermatologist needed).
+function essentialsCard(skinType, title = 'Your everyday essentials') {
+  return `<div class="card essentials"><h3>${title}</h3>
+    <p class="fine">Simple La Roche-Posay care for your skin type. Cleanse, moisturise and protect is all healthy skin needs.</p>
+    <ul>${essentials(skinType).map((e) => `
+      <li>${productPicture(e.id)}<div><small>${e.step} · ${e.when}</small><b>${esc(e.product.name)}</b><p>${esc(e.why)}</p></div></li>`).join('')}
+    </ul></div>`;
+}
+
 // Plain-language result of the automatic analysis. Acne is the only condition the model is trained on,
 // so it is the only one it ever names; everything is a suggestion and points to a doctor to confirm.
 const ANALYSIS = [
-  { title: 'Clear skin', advice: 'No signs of acne on this photo. Keep cleansing gently and use sunscreen every day.' },
-  { title: 'A few blemishes', advice: 'A few spots are normal. A simple routine helps keep pores clear.' },
+  { title: 'Clear skin', advice: 'No signs of acne on this photo. Your skin looks healthy: keep it that way with the simple routine below.' },
+  { title: 'A few blemishes', advice: 'A few spots now and then are completely normal. Gentle daily care keeps pores clear.' },
   { title: 'Signs of acne: mild', advice: 'This pattern is typical of mild acne. Your routine targets it. If it doesn\'t improve within 8 weeks, a dermatologist or pharmacist can confirm it.' },
   { title: 'Signs of acne: moderate', advice: 'This pattern is typical of acne with several inflamed spots (pimples). Your routine can help, but a dermatologist should confirm it and can add treatment if needed.' },
   { title: 'Signs of acne: many inflamed spots', advice: 'There are many inflamed spots. Please book a dermatologist to confirm it: prescription treatment often works best at this stage, and your routine can support it.' },
@@ -581,8 +592,9 @@ function tagLesions(stage, photo, q, det, detError, onDone, opts = {}) {
       ${opts.skinType ? `<p>Skin looks: <b>${SKIN_LOOKS[opts.skinType] || esc(opts.skinType)}</b> <small>(from your answers; a phone camera can't measure oil or hydration)</small></p>` : ''}
       ${c.mark ? `<p>Post-acne marks: <b>${c.mark}</b>. They fade faster with daily sunscreen.</p>` : ''}
       ${red != null ? `<p>Redness: <b>${red > 0 ? '+' : ''}${red}</b> compared with your first scan.</p>` : ''}
-      <div class="note"><b>Suggestion, not a diagnosis.</b> ${ANALYSIS[g].advice}</div>
-      <p class="fine">Analysed on your phone in ${(det.ms / 1000).toFixed(1)} s by an AI model trained on public acne photos; counts are usually within ±${det.meta.count?.mae != null ? Math.round(det.meta.count.mae) : '?'} spots. It only recognises acne. For any other skin worry, or a mole that changes, see a doctor.</p>`;
+      <div class="note"><b>${g <= 1 ? 'Good news.' : 'Suggestion, not a diagnosis.'}</b> ${ANALYSIS[g].advice}</div>
+      ${g <= 1 ? essentialsCard(opts.skinType) : ''}
+      <p class="fine">Analysed on your phone in ${(det.ms / 1000).toFixed(1)} s by an AI model trained on public acne photos; counts are usually within ±${det.meta.count?.mae != null ? Math.round(det.meta.count.mae) : '?'} spots. It only looks for acne${g <= 1 ? '' : '; for any other skin worry, see a doctor'}.</p>`;
   };
   const cv = document.getElementById('tagcv');
   cv.width = photo.width; cv.height = photo.height;
@@ -722,7 +734,7 @@ function routine() {
   if (!P.plan) return go('/home');
   const r = buildRoutine(P.plan, P);
   const list = (items) => items.map((s, i) => `
-    <li><span class="stepno">${i + 1}</span><div><b>${esc(s.product.name)}</b><small>${esc(s.how)}</small><p>${esc(s.why)}</p></div></li>`).join('');
+    <li><span class="stepno">${i + 1}</span>${productPicture(s.key, 48)}<div><b>${esc(s.product.name)}</b><small>${esc(s.how)}</small><p>${esc(s.why)}</p></div></li>`).join('');
   html(`
   <section>
     <h2>Your routine</h2>
