@@ -1,0 +1,179 @@
+// Browser test runner for the rule layer and image analysis. Open tests.html.
+import { acneGrade, assess, computeProgress, adapt, initialPlan, buildRoutine, emptyCounts } from './rules.js';
+import { analyseImage } from './analysis.js';
+
+const results = [];
+const test = (name, fn) => {
+  try { fn(); results.push({ name, ok: true }); } catch (e) { results.push({ name, ok: false, msg: e.message }); }
+};
+const eq = (a, b, m = '') => { if (JSON.stringify(a) !== JSON.stringify(b)) throw new Error(`${m} expected ${JSON.stringify(b)}, got ${JSON.stringify(a)}`); };
+const ok = (v, m = 'expected truthy') => { if (!v) throw new Error(m); };
+
+const D = 86400000;
+const T0 = Date.UTC(2026, 0, 1);
+const counts = (o) => ({ ...emptyCounts(), ...o });
+const scanAt = (days, c) => ({ date: new Date(T0 + days * D).toISOString(), zone: 'face', counts: counts(c) });
+
+function base(over = {}) {
+  return {
+    profile: { skinType: 'oily', phototype: 'III' },
+    concerns: { main: 'acne', prescriptions: [], pregnant: false, hormonalSigns: false },
+    selfEstimate: {},
+    safety: {},
+    scans: [], checkins: [], adaptCycles: 0, plan: null,
+    ...over,
+  };
+}
+function started(scans, over = {}) {
+  const p = base({ scans, ...over });
+  const a = assess(p, T0);
+  p.plan = initialPlan(p, a, T0).plan;
+  return p;
+}
+
+// --- acne grade
+test('grade 0 when clear', () => eq(acneGrade(counts({})), 0));
+test('grade 1 almost clear', () => eq(acneGrade(counts({ comedone: 3, papule: 1 })), 1));
+test('grade 2 mild', () => eq(acneGrade(counts({ comedone: 15, papule: 4, pustule: 2 })), 2));
+test('grade 3 moderate', () => eq(acneGrade(counts({ comedone: 10, papule: 12, pustule: 6 })), 3));
+test('grade 4 severe', () => eq(acneGrade(counts({ papule: 25, pustule: 15 })), 4));
+test('grade 5 with any nodule', () => eq(acneGrade(counts({ comedone: 2, nodule: 1 })), 5));
+
+// --- levels and red flags
+test('level 0: no lesions, no marks', () => eq(assess(base({ scans: [scanAt(0, {})] }), T0).level, 0));
+test('level 1: marks only', () => eq(assess(base({ scans: [scanAt(0, { mark: 4 })] }), T0).level, 1));
+test('level 1: mild acne', () => eq(assess(base({ scans: [scanAt(0, { comedone: 12, papule: 3 })] }), T0).level, 1));
+test('level 2: inflammatory acne', () => eq(assess(base({ scans: [scanAt(0, { papule: 12, pustule: 6 })] }), T0).level, 2));
+test('level 3: nodules', () => eq(assess(base({ scans: [scanAt(0, { nodule: 1 })] }), T0).level, 3));
+test('level 3: scarring', () => eq(assess(base({ scans: [scanAt(0, { papule: 2 })], safety: { scarring: true } }), T0).level, 3));
+test('prescription lifts level to at least 2', () => eq(assess(base({ scans: [scanAt(0, { comedone: 4 })], concerns: { main: 'acne', prescriptions: ['adapalene'] } }), T0).level, 2));
+test('interview estimate used before first scan', () => eq(assess(base({ selfEstimate: { redSpots: 'several', comedones: 'few' } }), T0).level, 2));
+for (const k of ['moleChange', 'painFeverPus', 'rapidSpread', 'eye']) {
+  test(`red flag ${k} forces level 3`, () => {
+    const a = assess(base({ scans: [scanAt(0, { comedone: 2 })], safety: { [k]: true } }), T0);
+    eq(a.level, 3); ok(a.redFlags.some((f) => f.id === k));
+  });
+}
+test('pregnancy + acne medication question is a red flag', () => {
+  const a = assess(base({ concerns: { main: 'acne', prescriptions: [], pregnant: true }, safety: { rxQuestion: true } }), T0);
+  ok(a.redFlags.some((f) => f.id === 'pregnancyRx'));
+});
+test('pregnancy alone is not a red flag', () => eq(assess(base({ concerns: { main: 'acne', prescriptions: [], pregnant: true } }), T0).redFlags.length, 0));
+test('acne + hormonal signs is referred', () => eq(assess(base({ concerns: { main: 'acne', prescriptions: [], hormonalSigns: true } }), T0).level, 3));
+
+// --- progress engine
+test('progress: single scan is baseline', () => eq(computeProgress([scanAt(0, { papule: 5 })]).status, 'baseline'));
+test('progress: early under 4 weeks', () => eq(computeProgress([scanAt(0, { papule: 5 }), scanAt(14, { papule: 5 })]).status, 'early'));
+test('progress: on track with ≥20% fewer', () => eq(computeProgress([scanAt(0, { papule: 10 }), scanAt(14, { papule: 7 })]).status, 'on_track'));
+test('progress: stalled at 4 weeks', () => eq(computeProgress([scanAt(0, { papule: 10 }), scanAt(28, { papule: 9 })]).status, 'stalled'));
+
+// --- initial plan
+test('plan: mild acne on oily skin starts Duo+M nightly', () => eq(started([scanAt(0, { comedone: 10, papule: 3 })]).plan.duo, 'nightly'));
+test('plan: sensitive skin starts Duo+M every other night', () => eq(started([scanAt(0, { comedone: 10 })], { profile: { skinType: 'sensitive' } }).plan.duo, 'alternate'));
+test('plan: marks only starts Mela B3, no Duo+M', () => {
+  const p = started([scanAt(0, { mark: 4 })]);
+  eq(p.plan.melaB3, true); eq(p.plan.duo, 'none');
+});
+test('plan: level 3 is gentle care only', () => eq(started([scanAt(0, { nodule: 1 })]).plan.gentleOnly, true));
+
+// --- adapt loop
+const ci = (o = {}) => ({ stinging: 0, irritation: false, adherence: 6, ...o });
+test('adapt: irritation pauses newest active and adds Cicaplast', () => {
+  const p = started([scanAt(0, { comedone: 10, papule: 3 }), scanAt(14, { comedone: 10, papule: 3 })]);
+  const r = adapt(p, ci({ stinging: 7 }), T0 + 14 * D);
+  eq(r.outcome, 'calm'); eq(r.plan.duo, 'alternate'); eq(r.plan.cicaplast, true);
+});
+test('adapt: calm skin removes Cicaplast and resumes Duo+M', () => {
+  const p = started([scanAt(0, { comedone: 10, papule: 3 }), scanAt(14, { comedone: 10, papule: 3 })]);
+  Object.assign(p.plan, { duo: 'paused', cicaplast: true });
+  const r = adapt(p, ci({ stinging: 1 }), T0 + 14 * D);
+  eq(r.plan.cicaplast, false); eq(r.plan.duo, 'alternate');
+});
+test('adapt: first stall steps Duo+M up to nightly', () => {
+  const p = started([scanAt(0, { comedone: 10 }), scanAt(28, { comedone: 10 })], { profile: { skinType: 'dry' } });
+  const r = adapt(p, ci(), T0 + 28 * D);
+  eq(r.outcome, 'step_up'); eq(r.plan.duo, 'nightly'); eq(r.adaptCycles, 1);
+});
+test('adapt: next stall adds salicylic-acid cleanser', () => {
+  const p = started([scanAt(0, { comedone: 10 }), scanAt(28, { comedone: 10 })]);
+  p.adaptCycles = 1;
+  const r = adapt(p, ci(), T0 + 28 * D);
+  eq(r.plan.saCleanser, true); eq(r.adaptCycles, 2);
+});
+test('adapt: no salicylic-acid step-up on a prescription retinoid', () => {
+  const p = started([scanAt(0, { comedone: 10 }), scanAt(28, { comedone: 10 })], { concerns: { main: 'acne', prescriptions: ['tretinoin'] } });
+  p.plan.duo = 'nightly';
+  const r = adapt(p, ci(), T0 + 28 * D);
+  eq(r.plan.saCleanser, false);
+});
+test('adapt: stalled after two adaptations refers', () => {
+  const p = started([scanAt(0, { comedone: 10 }), scanAt(28, { comedone: 10 })]);
+  p.adaptCycles = 2;
+  const r = adapt(p, ci(), T0 + 28 * D);
+  eq(r.outcome, 'refer'); ok(r.assessment.redFlags.some((f) => f.id === 'noImprovement'));
+});
+test('adapt: level 2 with no progress by week 8 refers', () => {
+  const p = started([scanAt(0, { papule: 12, pustule: 6 }), scanAt(56, { papule: 12, pustule: 5 })]);
+  const r = adapt(p, ci(), T0 + 56 * D);
+  eq(r.outcome, 'refer');
+});
+test('adapt: low adherence coaches instead of stepping up', () => {
+  const p = started([scanAt(0, { comedone: 10 }), scanAt(28, { comedone: 10 })]);
+  const r = adapt(p, ci({ adherence: 2 }), T0 + 28 * D);
+  eq(r.outcome, 'coach'); eq(r.adaptCycles, 0);
+});
+test('adapt: on track with marks adds Mela B3', () => {
+  const p = started([scanAt(0, { comedone: 10, papule: 4, mark: 3 }), scanAt(28, { comedone: 5, papule: 1, mark: 3 })]);
+  const r = adapt(p, ci(), T0 + 28 * D);
+  eq(r.outcome, 'add_marks'); eq(r.plan.melaB3, true);
+});
+test('adapt: never two new actives within 14 days', () => {
+  const p = started([scanAt(0, { comedone: 10, papule: 4, mark: 3 }), scanAt(7, { comedone: 5, papule: 1, mark: 3 })]);
+  const r = adapt(p, ci(), T0 + 7 * D);
+  eq(r.plan.melaB3, false);
+});
+
+// --- routine
+test('routine: sunscreen every morning', () => {
+  const p = started([scanAt(0, { comedone: 10 })]);
+  ok(buildRoutine(p.plan, p).am.some((s) => s.key === 'anthelios'));
+});
+test('routine: gentle care has no Duo+M', () => {
+  const p = started([scanAt(0, { nodule: 1 })]);
+  const r = buildRoutine(p.plan, p);
+  ok(![...r.am, ...r.pm].some((s) => s.key === 'duoM'));
+});
+test('routine: pregnancy note shown', () => {
+  const p = started([scanAt(0, { comedone: 10 })], { concerns: { main: 'acne', prescriptions: [], pregnant: true } });
+  ok(buildRoutine(p.plan, p).notes.some((n) => n.includes('Pregnancy')));
+});
+
+// --- image quality gate
+function img(w, h, fn) {
+  const data = new Uint8ClampedArray(w * h * 4);
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    const [r, g, b] = fn(x, y); const i = (y * w + x) * 4;
+    data[i] = r; data[i + 1] = g; data[i + 2] = b; data[i + 3] = 255;
+  }
+  return { data, width: w, height: h };
+}
+const skinNoise = (x, y) => { const n = ((x * 37 + y * 91) % 17) * 4; return [190 + n / 4, 140 + n / 3, 120 + n / 4]; };
+test('quality: textured well-lit image passes', () => ok(analyseImage(img(120, 160, (x, y) => ((x + y) % 2 ? [200, 150, 130] : [150, 110, 95]))).ok));
+test('quality: dark image fails', () => ok(!analyseImage(img(120, 160, (x, y) => [30, 20, 20].map((v) => v + ((x + y) % 2) * 20))).ok));
+test('quality: flat (blurry) image fails', () => {
+  const q = analyseImage(img(120, 160, () => [180, 140, 120]));
+  ok(!q.ok); ok(q.issues.some((i) => i.startsWith('Blurry')));
+});
+test('quality: glare fails', () => ok(!analyseImage(img(120, 160, (x, y) => (y < 60 ? [255, 255, 255] : skinNoise(x, y)))).ok));
+test('redness: redder skin scores higher', () => {
+  const a = analyseImage(img(80, 80, () => [200, 160, 140])).redness;
+  const b = analyseImage(img(80, 80, () => [210, 120, 115])).redness;
+  ok(b > a, `${b} should be > ${a}`);
+});
+
+// --- report
+const pass = results.filter((r) => r.ok).length;
+document.getElementById('summary').textContent = `${pass} / ${results.length} passed`;
+document.getElementById('summary').className = pass === results.length ? 'pass' : 'fail';
+document.getElementById('list').innerHTML = results.map((r) => `<li class="${r.ok ? 'pass' : 'fail'}">${r.ok ? '✓' : '✗'} ${r.name}${r.msg ? ` — ${r.msg}` : ''}</li>`).join('');
+window.__testResults = { pass, total: results.length, failures: results.filter((r) => !r.ok) };

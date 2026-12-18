@@ -1,0 +1,72 @@
+// Skin passport storage. Everything stays on the device (localStorage).
+// Photos are kept only with explicit opt-in; deleting the passport is one tap.
+
+const KEY = 'skinloop.passport.v1';
+const CLOCK = 'skinloop.clockOffsetDays';
+
+export function now() {
+  const offset = Number(localStorage.getItem(CLOCK) || 0);
+  return Date.now() + offset * 24 * 60 * 60 * 1000;
+}
+
+export function advanceClock(days) {
+  const offset = Number(localStorage.getItem(CLOCK) || 0) + days;
+  localStorage.setItem(CLOCK, String(offset));
+}
+
+export const clockOffset = () => Number(localStorage.getItem(CLOCK) || 0);
+
+export function newPassport() {
+  return {
+    version: 1,
+    id: crypto.randomUUID ? crypto.randomUUID() : String(Math.random()).slice(2),
+    createdAt: new Date(now()).toISOString(),
+    profile: { ageRange: '', phototype: '', climate: '', skinType: '' },
+    concerns: { main: 'acne', duration: '', triggers: [], previous: '', prescriptions: [], pregnant: false, hormonalSigns: false },
+    selfEstimate: { redSpots: 'none', comedones: 'none', nodules: false, marks: false },
+    safety: { moleChange: false, painFeverPus: false, rapidSpread: false, eye: false, rxQuestion: false, scarring: false, oozing: false },
+    scans: [],
+    checkins: [],
+    assessments: [],
+    plan: null,
+    routineLog: [],
+    escalations: [],
+    adaptCycles: 0,
+    settings: { keepPhotos: false },
+  };
+}
+
+export function load() {
+  try {
+    const raw = localStorage.getItem(KEY);
+    return raw ? JSON.parse(raw) : null;
+  } catch {
+    return null;
+  }
+}
+
+export function save(p) {
+  try {
+    localStorage.setItem(KEY, JSON.stringify(p));
+    return true;
+  } catch {
+    // Storage full (usually photos): drop stored photos and retry.
+    p.scans.forEach((s) => delete s.photo);
+    localStorage.setItem(KEY, JSON.stringify(p));
+    return false;
+  }
+}
+
+export function wipe() {
+  localStorage.removeItem(KEY);
+  localStorage.removeItem(CLOCK);
+}
+
+export function exportJson(p) {
+  const blob = new Blob([JSON.stringify(p, null, 2)], { type: 'application/json' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = 'skin-passport.json';
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+}

@@ -1,0 +1,658 @@
+import { CONCERNS, PRESCRIPTIONS, LESION_TYPES, LEVELS, PATHWAYS, ACTIVES } from './content.js';
+import {
+  assess, initialPlan, buildRoutine, adapt, computeProgress, countLesions, inflammatory,
+  daysBetween, OUTCOME_TEXT,
+} from './rules.js';
+import { analyseImage, detectLesions } from './analysis.js';
+import * as store from './store.js';
+
+const $app = document.getElementById('app');
+const $nav = document.getElementById('nav');
+let P = store.load();
+
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const fmtDate = (d) => new Date(d).toLocaleDateString(undefined, { day: 'numeric', month: 'short' });
+const go = (route) => { location.hash = route; };
+const persist = () => store.save(P);
+
+const routes = {
+  welcome, interview, result, home, scan, checkin, routine, passport, learn, refer,
+};
+
+function render() {
+  const route = (location.hash.replace(/^#\/?/, '') || (P ? 'home' : 'welcome')).split('?')[0];
+  const needsPassport = !['welcome', 'interview', 'learn'].includes(route);
+  if (needsPassport && !P) return go('/welcome');
+  const view = routes[route] || home;
+  $nav.hidden = !P || route === 'interview' || route === 'welcome';
+  $nav.querySelectorAll('a').forEach((a) => a.classList.toggle('active', a.getAttribute('href') === `#/${route}`));
+  $app.innerHTML = '';
+  view();
+  window.scrollTo(0, 0);
+  const demo = store.clockOffset();
+  document.getElementById('clock').hidden = !demo;
+  document.getElementById('clock').textContent = demo ? `Demo clock: +${demo} days` : '';
+}
+window.addEventListener('hashchange', render);
+
+function html(strings) {
+  const t = document.createElement('template');
+  t.innerHTML = strings;
+  $app.append(t.content);
+}
+
+// ---------------- Welcome ----------------
+
+function welcome() {
+  html(`
+  <section class="hero">
+    <div class="logo-mark" aria-hidden="true">◐</div>
+    <h1>SkinLoop</h1>
+    <p class="lede">Your skin passport: a short interview, a guided phone scan, a routine that adapts every two weeks, and a clear line to a dermatologist when you need one.</p>
+    <ol class="loop">
+      <li><b>Scan</b> lesions, redness and marks</li>
+      <li><b>Plan</b> an AM/PM routine</li>
+      <li><b>Adapt</b> every 2 weeks</li>
+      <li><b>Escalate</b> to a dermatologist</li>
+    </ol>
+    <button class="btn primary" id="start">Start my skin interview</button>
+    <button class="btn ghost" id="demo">Try a demo profile (6 weeks of data)</button>
+    <p class="fine">Concept prototype for L'Oréal Brandstorm 2027 around La Roche-Posay products. Not an official La Roche-Posay app, not a medical device, and never a diagnosis.</p>
+  </section>`);
+  document.getElementById('start').onclick = () => { P = null; go('/interview'); };
+  document.getElementById('demo').onclick = () => { P = buildDemo(); persist(); go('/home'); };
+}
+
+// ---------------- Interview ----------------
+
+let draft = null;
+let stepIx = 0;
+
+const radio = (name, opts, val) => opts.map(([v, l, d]) => `
+  <label class="choice"><input type="radio" name="${name}" value="${v}" ${val === v ? 'checked' : ''} ${d ? 'disabled' : ''}><span>${l}</span></label>`).join('');
+const check = (name, label, val, hint = '') => `
+  <label class="choice"><input type="checkbox" name="${name}" ${val ? 'checked' : ''}><span>${label}${hint ? `<small>${hint}</small>` : ''}</span></label>`;
+
+const STEPS = [
+  {
+    title: 'About you',
+    body: (d) => `
+      <fieldset><legend>Age range</legend><div class="chips">${radio('ageRange', [['13-17', '13–17'], ['18-24', '18–24'], ['25-34', '25–34'], ['35+', '35+']], d.profile.ageRange)}</div></fieldset>
+      <fieldset><legend>Skin type</legend><div class="chips">${radio('skinType', [['oily', 'Oily'], ['combination', 'Combination'], ['normal', 'Normal'], ['dry', 'Dry'], ['sensitive', 'Sensitive']], d.profile.skinType)}</div></fieldset>
+      <fieldset><legend>How does your skin react to sun? <small>(phototype, self-reported)</small></legend>${radio('phototype', [
+        ['I', 'I · Always burns, never tans'], ['II', 'II · Burns easily, tans a little'], ['III', 'III · Sometimes burns, tans gradually'],
+        ['IV', 'IV · Rarely burns, tans easily'], ['V', 'V · Very rarely burns, tans deeply'], ['VI', 'VI · Never burns'],
+      ], d.profile.phototype)}</fieldset>
+      <fieldset><legend>Your climate <small>(for UV and humidity)</small></legend><div class="chips">${radio('climate', [['temperate', 'Temperate'], ['hot-humid', 'Hot & humid'], ['hot-dry', 'Hot & dry'], ['cold', 'Cold']], d.profile.climate)}</div></fieldset>`,
+    read: (f, d) => {
+      d.profile.ageRange = f.ageRange?.value || '';
+      d.profile.skinType = f.skinType?.value || '';
+      d.profile.phototype = f.phototype?.value || '';
+      d.profile.climate = f.climate?.value || '';
+      return d.profile.skinType && d.profile.ageRange ? null : 'Please choose your age range and skin type.';
+    },
+  },
+  {
+    title: 'Your main concern',
+    body: (d) => `
+      <fieldset><legend>What bothers you most?</legend>${radio('main', CONCERNS.map((c) => [c.id, c.live ? c.label : `${c.label} <em class="tag">coming soon</em>`, !c.live]), d.concerns.main)}</fieldset>
+      <fieldset><legend>For how long?</legend><div class="chips">${radio('duration', [['<3m', 'Under 3 months'], ['3-12m', '3–12 months'], ['>1y', 'Over a year']], d.concerns.duration)}</div></fieldset>
+      <fieldset><legend>What makes it worse? <small>(optional)</small></legend><div class="chips">
+        ${['stress', 'periods', 'sport/sweat', 'face mask', 'sun', 'new products'].map((t) => check(`trig_${t}`, t, d.concerns.triggers.includes(t))).join('')}
+      </div></fieldset>`,
+    read: (f, d) => {
+      d.concerns.main = f.main?.value || 'acne';
+      d.concerns.duration = f.duration?.value || '';
+      d.concerns.triggers = ['stress', 'periods', 'sport/sweat', 'face mask', 'sun', 'new products'].filter((t) => f[`trig_${t}`].checked);
+      return null;
+    },
+  },
+  {
+    title: 'Your skin right now',
+    body: (d) => `
+      <fieldset><legend>Red or pus-filled spots on your face today</legend><div class="chips">${radio('redSpots', [['none', 'None'], ['few', '1–5'], ['several', '6–15'], ['many', '16+']], d.selfEstimate.redSpots)}</div></fieldset>
+      <fieldset><legend>Blackheads or whiteheads</legend><div class="chips">${radio('comedones', [['none', 'None'], ['few', 'A few'], ['many', 'Many']], d.selfEstimate.comedones)}</div></fieldset>
+      ${check('nodules', 'Deep, painful lumps under the skin', d.selfEstimate.nodules, 'nodules or cysts')}
+      ${check('marks', 'Red or brown marks left by old spots', d.selfEstimate.marks)}
+      ${check('scarring', 'Pitted or raised scars from acne', d.safety.scarring)}
+      <p class="fine">Your first scan replaces these estimates with real counts.</p>`,
+    read: (f, d) => {
+      d.selfEstimate.redSpots = f.redSpots?.value || 'none';
+      d.selfEstimate.comedones = f.comedones?.value || 'none';
+      d.selfEstimate.nodules = f.nodules.checked;
+      d.selfEstimate.marks = f.marks.checked;
+      d.safety.scarring = f.scarring.checked;
+      return null;
+    },
+  },
+  {
+    title: 'Treatments and health',
+    body: (d) => `
+      <fieldset><legend>Do you currently use any of these? <small>(prescribed)</small></legend>
+        ${PRESCRIPTIONS.map((r) => check(`rx_${r.id}`, r.label, d.concerns.prescriptions.includes(r.id))).join('')}
+      </fieldset>
+      <label class="field">What have you tried before? <small>(optional)</small><input name="previous" maxlength="200" value="${esc(d.concerns.previous)}"></label>
+      ${check('pregnant', 'I am pregnant or trying to conceive', d.concerns.pregnant)}
+      ${check('rxQuestion', 'I have questions about acne medication', d.safety.rxQuestion)}
+      ${check('hormonalSigns', 'Irregular periods or unusual hair growth', d.concerns.hormonalSigns, 'other hormonal signs')}`,
+    read: (f, d) => {
+      d.concerns.prescriptions = PRESCRIPTIONS.filter((r) => f[`rx_${r.id}`].checked).map((r) => r.id);
+      d.concerns.previous = f.previous.value.trim();
+      d.concerns.pregnant = f.pregnant.checked;
+      d.safety.rxQuestion = f.rxQuestion.checked;
+      d.concerns.hormonalSigns = f.hormonalSigns.checked;
+      return null;
+    },
+  },
+  {
+    title: 'Safety check',
+    body: (d) => `<p>These questions are checked by fixed rules, not by AI. Tick anything that applies today.</p>${safetyChecks(d.safety)}`,
+    read: (f, d) => { readSafety(f, d.safety); return null; },
+  },
+  {
+    title: 'Your privacy',
+    body: (d) => `
+      <ul class="bullets">
+        <li>Photos are analysed on your phone. Only scores are saved.</li>
+        <li>Your passport stays on this device. Export or delete it any time in one tap.</li>
+      </ul>
+      ${check('keepPhotos', 'Keep my scan photos to compare later', d.settings.keepPhotos, 'Off by default. Stored only on this device.')}`,
+    read: (f, d) => { d.settings.keepPhotos = f.keepPhotos.checked; return null; },
+  },
+];
+
+function safetyChecks(s) {
+  return [
+    ['moleChange', 'A mole or spot that is changing, asymmetric or bleeding'],
+    ['painFeverPus', 'Pain, fever, or spots with a lot of pus'],
+    ['rapidSpread', 'A rash or breakout spreading quickly'],
+    ['eye', 'Sore, red or irritated eyes along with the skin problem'],
+    ['oozing', 'Oozing, crusting or yellow scabs'],
+  ].map(([k, l]) => check(k, l, s[k])).join('');
+}
+function readSafety(f, s) {
+  ['moleChange', 'painFeverPus', 'rapidSpread', 'eye', 'oozing'].forEach((k) => { s[k] = f[k].checked; });
+}
+
+function interview() {
+  if (!draft) { draft = store.newPassport(); stepIx = 0; }
+  const s = STEPS[stepIx];
+  html(`
+  <section>
+    <div class="progress-dots" aria-label="Step ${stepIx + 1} of ${STEPS.length}">${STEPS.map((_, i) => `<span class="${i <= stepIx ? 'on' : ''}"></span>`).join('')}</div>
+    <h2>${s.title}</h2>
+    <form id="f" novalidate>${s.body(draft)}<p class="error" id="err" role="alert"></p>
+      <div class="row">${stepIx ? '<button type="button" class="btn ghost" id="back">Back</button>' : ''}
+      <button class="btn primary" type="submit">${stepIx === STEPS.length - 1 ? 'See my results' : 'Next'}</button></div>
+    </form>
+  </section>`);
+  const f = document.getElementById('f');
+  const back = document.getElementById('back');
+  if (back) back.onclick = () => { s.read(f.elements, draft); stepIx--; render(); };
+  f.onsubmit = (e) => {
+    e.preventDefault();
+    const err = s.read(f.elements, draft);
+    if (err) { document.getElementById('err').textContent = err; return; }
+    if (stepIx < STEPS.length - 1) { stepIx++; render(); return; }
+    finishInterview();
+  };
+}
+
+function finishInterview() {
+  P = draft; draft = null; stepIx = 0;
+  const t = store.now();
+  const a = assess(P, t);
+  P.assessments.push(slimAssessment(a));
+  const { plan, log } = initialPlan(P, a, t);
+  P.plan = plan;
+  P.routineLog.push(...log);
+  if (a.level === 3) P.escalations.push({ date: a.date, reasons: [...a.reasons, ...a.redFlags.map((f) => f.text)] });
+  persist();
+  go('/result');
+}
+
+const slimAssessment = (a) => ({ date: a.date, level: a.level, grade: a.grade, reasons: a.reasons, redFlags: a.redFlags.map((f) => f.id), progress: a.progress.status });
+
+// ---------------- Result ----------------
+
+function levelBadge(level) {
+  const L = LEVELS[level];
+  return `<div class="level level-${level}"><span class="num">${level}</span><div><b>Level ${level} · ${L.name}</b><small>${L.does}</small></div></div>`;
+}
+
+function result() {
+  const a = assess(P, store.now());
+  if (a.level === 3) return refer();
+  html(`
+  <section>
+    <h2>Your skin passport is ready</h2>
+    ${levelBadge(a.level)}
+    <ul class="bullets">${a.reasons.map((r) => `<li>${esc(r)}</li>`).join('')}</ul>
+    ${a.level === 2 ? '<div class="note">An expert check is offered at this level. If there\'s no progress by week 8, the app will refer you to a dermatologist.</div>' : ''}
+    <h3>Next: your baseline scan</h3>
+    <p>The app compares you with yourself, not with anyone else. Your first scan becomes the baseline every later scan is measured against.</p>
+    <a class="btn primary" href="#/scan">Take my baseline scan</a>
+    <a class="btn ghost" href="#/routine">See my routine first</a>
+  </section>`);
+}
+
+// ---------------- Refer ----------------
+
+function refer() {
+  const a = assess(P, store.now());
+  html(`
+  <section>
+    <div class="alert"><h2>Please see a dermatologist</h2><p>This needs a doctor's eyes. The app won't suggest a treatment routine for it.</p></div>
+    <h3>Why</h3>
+    <ul class="bullets">${[...a.redFlags.map((f) => f.text), ...a.reasons].map((r) => `<li>${esc(r)}</li>`).join('')}</ul>
+    <h3>Until your appointment</h3>
+    <ul class="bullets">
+      <li>Gentle care only: Toleriane cleanser, Cicaplast Baume B5+ on irritated areas, Anthelios SPF 50+.</li>
+      <li>Don't squeeze, pick or scrub.</li>
+      <li>Take your skin passport to the appointment: it shows your scans and what you have used.</li>
+      <li>If you have a fever, severe pain or a spreading rash, seek care today.</li>
+    </ul>
+    <button class="btn primary" id="book">Connect me to a dermatologist</button>
+    <p class="fine" id="bookmsg"></p>
+    <a class="btn ghost" href="#/passport">Open my skin passport</a>
+    <button class="btn ghost" id="resolved">My doctor has checked this</button>
+  </section>`);
+  document.getElementById('book').onclick = () => {
+    document.getElementById('bookmsg').textContent = 'In the full product this books a tele-dermatology or in-pharmacy consultation and shares your passport with your consent.';
+  };
+  document.getElementById('resolved').onclick = () => {
+    Object.keys(P.safety).forEach((k) => { if (k !== 'scarring') P.safety[k] = false; });
+    P.adaptCycles = 0;
+    P.escalations.push({ date: new Date(store.now()).toISOString(), reasons: ['Marked as checked by a doctor'] });
+    const a2 = assess(P, store.now());
+    if (a2.level < 3) {
+      const { plan, log } = initialPlan(P, a2, store.now());
+      P.plan = plan; P.routineLog.push(...log);
+      P.assessments.push(slimAssessment(a2));
+    }
+    persist();
+    if (a2.level < 3) go('/home'); else render();
+  };
+}
+
+// ---------------- Home ----------------
+
+function nextDue() {
+  const dates = [P.createdAt, ...P.scans.map((s) => s.date), ...P.checkins.map((c) => c.date)];
+  const last = dates.sort().at(-1);
+  return new Date(new Date(last).getTime() + 14 * 86400000);
+}
+
+function home() {
+  const t = store.now();
+  const a = assess(P, t);
+  if (a.level === 3) return refer();
+  const prog = a.progress;
+  const due = nextDue();
+  const overdue = due.getTime() <= t;
+  const statusText = {
+    baseline: P.scans.length ? 'Baseline saved. Next scan in 2 weeks.' : 'No scan yet: take your baseline.',
+    early: 'Too early to judge: keep going.',
+    on_track: 'On track',
+    stalled: 'Stalled',
+    clear: 'Clear',
+  }[prog.status];
+  const week = P.plan ? Math.max(0, Math.floor(daysBetween(P.plan.startDate, t) / 7)) : 0;
+  html(`
+  <section>
+    <p class="eyebrow">Week ${week} of your routine</p>
+    <h2>Hello</h2>
+    ${levelBadge(a.level)}
+    <div class="card">
+      <div class="kpis">
+        <div><small>Inflamed spots</small><b>${inflammatory(a.counts)}</b></div>
+        <div><small>Blackheads/whiteheads</small><b>${a.counts.comedone}</b></div>
+        <div><small>Marks</small><b>${a.counts.mark}</b></div>
+      </div>
+      <p class="status status-${prog.status}">${statusText}${prog.change != null && prog.status !== 'baseline' ? ` · ${prog.change > 0 ? '+' : ''}${Math.round(prog.change * 100)}% vs baseline` : ''}</p>
+      ${P.scans.length >= 2 ? chart(P.scans) : ''}
+    </div>
+    <div class="card ${overdue ? 'due' : ''}">
+      <b>${overdue ? 'Your 2-week check-in is due' : `Next check-in: ${fmtDate(due)}`}</b>
+      <p>${P.scans.length ? 'Scan, then answer 6 quick questions. The routine adapts to the result.' : 'Start with your baseline scan.'}</p>
+      <div class="row"><a class="btn primary" href="#/scan">Scan</a>${P.scans.length ? '<a class="btn ghost" href="#/checkin">Check in</a>' : ''}</div>
+    </div>
+    ${P.routineLog.length ? `<div class="card"><small class="eyebrow">Latest routine change</small><p><b>${esc(P.routineLog.at(-1).change)}</b><br>${esc(P.routineLog.at(-1).why)}</p><a href="#/routine">Open routine →</a></div>` : ''}
+  </section>`);
+  wireChart();
+}
+
+// Progress chart: 2 series, one axis, legend + direct labels, crosshair tooltip, table view.
+function chart(scans) {
+  const s = computeProgress(scans).base ? scans.filter((x) => (x.zone || 'face') === 'face') : scans;
+  const t0 = new Date(s[0].date);
+  const pts = s.map((x) => ({ w: (new Date(x.date) - t0) / (7 * 86400000), inf: inflammatory(x.counts), com: x.counts.comedone, date: x.date }));
+  const W = 320, H = 150, L = 28, R = 74, T = 10, B = 24;
+  const maxW = Math.max(2, pts.at(-1).w);
+  const maxY = Math.max(5, ...pts.map((p) => Math.max(p.inf, p.com)));
+  const x = (w) => L + (w / maxW) * (W - L - R);
+  const y = (v) => T + (1 - v / maxY) * (H - T - B);
+  const line = (k) => pts.map((p, i) => `${i ? 'L' : 'M'}${x(p.w).toFixed(1)},${y(p[k]).toFixed(1)}`).join('');
+  const ticks = [0, Math.round(maxY / 2), maxY];
+  const last = pts.at(-1);
+  let ly1 = y(last.inf), ly2 = y(last.com);
+  if (Math.abs(ly1 - ly2) < 14) { const m = (ly1 + ly2) / 2; ly1 = m + (ly1 >= ly2 ? 7 : -7); ly2 = m + (ly2 > ly1 ? 7 : -7); }
+  window.__chartPts = pts.map((p) => ({ ...p, x: x(p.w), y1: y(p.inf), y2: y(p.com) }));
+  return `
+  <div class="chart" role="figure" aria-label="Lesion counts over time">
+    <div class="legend"><span><i style="background:var(--s1)"></i>Inflamed spots</span><span><i style="background:var(--s2)"></i>Blackheads/whiteheads</span></div>
+    <svg viewBox="0 0 ${W} ${H}" id="chartsvg">
+      ${ticks.map((v) => `<line x1="${L}" x2="${W - R}" y1="${y(v)}" y2="${y(v)}" class="grid"/><text x="${L - 6}" y="${y(v) + 3}" class="tick" text-anchor="end">${v}</text>`).join('')}
+      ${pts.map((p) => `<text x="${x(p.w)}" y="${H - 6}" class="tick" text-anchor="middle">wk ${Math.round(p.w)}</text>`).join('')}
+      <path d="${line('com')}" class="ln" stroke="var(--s2)"/>
+      <path d="${line('inf')}" class="ln" stroke="var(--s1)"/>
+      ${pts.map((p) => `<circle cx="${x(p.w)}" cy="${y(p.com)}" r="4" fill="var(--s2)" class="dot"/><circle cx="${x(p.w)}" cy="${y(p.inf)}" r="4" fill="var(--s1)" class="dot"/>`).join('')}
+      <text x="${x(last.w) + 8}" y="${ly1 + 3}" class="dlabel">Inflamed ${last.inf}</text>
+      <text x="${x(last.w) + 8}" y="${ly2 + 3}" class="dlabel">Comedones ${last.com}</text>
+      <line id="xhair" y1="${T}" y2="${H - B}" class="xhair" visibility="hidden"/>
+      <rect x="${L}" y="${T}" width="${W - L - R}" height="${H - T - B}" fill="transparent" id="hit"/>
+    </svg>
+    <div class="tip" id="tip" hidden></div>
+    <details><summary>Show as table</summary><table><tr><th>Date</th><th>Week</th><th>Inflamed</th><th>Comedones</th></tr>
+      ${pts.map((p) => `<tr><td>${fmtDate(p.date)}</td><td>${p.w.toFixed(1)}</td><td>${p.inf}</td><td>${p.com}</td></tr>`).join('')}</table></details>
+  </div>`;
+}
+
+function wireChart() {
+  const svg = document.getElementById('chartsvg');
+  if (!svg) return;
+  const hit = document.getElementById('hit'), tip = document.getElementById('tip'), xh = document.getElementById('xhair');
+  const move = (e) => {
+    const r = svg.getBoundingClientRect();
+    const vx = ((e.clientX - r.left) / r.width) * svg.viewBox.baseVal.width;
+    const p = window.__chartPts.reduce((a, b) => (Math.abs(b.x - vx) < Math.abs(a.x - vx) ? b : a));
+    xh.setAttribute('x1', p.x); xh.setAttribute('x2', p.x); xh.setAttribute('visibility', 'visible');
+    tip.hidden = false;
+    tip.innerHTML = `<b>${fmtDate(p.date)} · wk ${p.w.toFixed(0)}</b><br><i style="background:var(--s1)"></i>Inflamed ${p.inf}<br><i style="background:var(--s2)"></i>Comedones ${p.com}`;
+    const px = (p.x / svg.viewBox.baseVal.width) * r.width;
+    tip.style.left = `${Math.min(px + 10, r.width - 140)}px`;
+  };
+  hit.addEventListener('pointermove', move);
+  hit.addEventListener('pointerdown', move);
+  hit.addEventListener('pointerleave', () => { tip.hidden = true; xh.setAttribute('visibility', 'hidden'); });
+}
+
+// ---------------- Scan ----------------
+
+function scan() {
+  html(`
+  <section>
+    <h2>${P.scans.length ? 'Progress scan' : 'Baseline scan'}</h2>
+    <p>Same conditions every time, so your scans compare fairly.</p>
+    <ul class="checklist">
+      <li>Face a window in daylight</li><li>Flash off</li><li>No make-up, clean skin</li><li>Phone at arm's length, face centred in the oval</li>
+    </ul>
+    <label class="btn primary file">Take photo<input type="file" accept="image/*" capture="user" id="file" hidden></label>
+    <div id="stage"></div>
+  </section>`);
+  document.getElementById('file').onchange = (e) => e.target.files[0] && handlePhoto(e.target.files[0]);
+}
+
+async function handlePhoto(file) {
+  const stage = document.getElementById('stage');
+  stage.innerHTML = '<p>Checking photo quality on your phone…</p>';
+  const img = await loadImage(file);
+  const scale = 480 / Math.max(img.width, img.height);
+  const cw = Math.round(img.width * Math.min(1, scale)), ch = Math.round(img.height * Math.min(1, scale));
+  const cv = document.createElement('canvas');
+  cv.width = cw; cv.height = ch;
+  const ctx = cv.getContext('2d', { willReadFrequently: true });
+  ctx.drawImage(img, 0, 0, cw, ch);
+  const q = analyseImage(ctx.getImageData(0, 0, cw, ch));
+  if (!q.ok) {
+    stage.innerHTML = `<div class="alert soft"><b>Please retake the photo</b><ul>${q.issues.map((i) => `<li>${esc(i)}</li>`).join('')}</ul>
+      <small>Brightness ${q.brightness} · sharpness ${q.sharpness} · glare ${(q.clipped * 100).toFixed(1)}%</small></div>`;
+    return;
+  }
+  const auto = await detectLesions(ctx.getImageData(0, 0, cw, ch));
+  tagLesions(stage, cv, q, auto || []);
+}
+
+function loadImage(file) {
+  return new Promise((res, rej) => {
+    const i = new Image();
+    i.onload = () => { res(i); URL.revokeObjectURL(i.src); };
+    i.onerror = rej;
+    i.src = URL.createObjectURL(file);
+  });
+}
+
+function tagLesions(stage, photo, q, markers) {
+  let type = 'papule';
+  stage.innerHTML = `
+    <div class="ok-pill">Photo quality OK · redness index ${q.redness ?? '–'}</div>
+    <p><b>Tap each spot</b> to count it. Tap a marker again to remove it. <small>(In the full product a lesion-detection model pre-fills these; you confirm.)</small></p>
+    <div class="types" role="radiogroup">${LESION_TYPES.map((t) => `<button type="button" role="radio" data-t="${t.id}" aria-checked="${t.id === type}"><i style="background:${t.color}">${t.short}</i>${t.label}</button>`).join('')}</div>
+    <div class="canvas-wrap"><canvas id="tagcv"></canvas><div class="oval"></div></div>
+    <div class="counts" id="counts"></div>
+    <div class="row"><button class="btn primary" id="save">Save scan</button></div>`;
+  const cv = document.getElementById('tagcv');
+  cv.width = photo.width; cv.height = photo.height;
+  const ctx = cv.getContext('2d');
+  const draw = () => {
+    ctx.drawImage(photo, 0, 0);
+    for (const m of markers) {
+      const t = LESION_TYPES.find((x) => x.id === m.type);
+      ctx.beginPath(); ctx.arc(m.x * cv.width, m.y * cv.height, 9, 0, Math.PI * 2);
+      ctx.lineWidth = 3; ctx.strokeStyle = '#fff'; ctx.stroke();
+      ctx.lineWidth = 2; ctx.strokeStyle = t.color; ctx.stroke();
+    }
+    const c = countLesions(markers);
+    document.getElementById('counts').innerHTML = LESION_TYPES.map((t) => `<span><i style="background:${t.color}"></i>${t.short} ${c[t.id]}</span>`).join('');
+  };
+  draw();
+  stage.querySelectorAll('.types button').forEach((b) => {
+    b.onclick = () => { type = b.dataset.t; stage.querySelectorAll('.types button').forEach((x) => x.setAttribute('aria-checked', x === b)); };
+  });
+  cv.addEventListener('pointerdown', (e) => {
+    const r = cv.getBoundingClientRect();
+    const mx = (e.clientX - r.left) / r.width, my = (e.clientY - r.top) / r.height;
+    const near = markers.findIndex((m) => Math.hypot((m.x - mx) * r.width, (m.y - my) * r.height) < 14);
+    if (near >= 0) markers.splice(near, 1); else markers.push({ x: mx, y: my, type });
+    draw();
+  });
+  document.getElementById('save').onclick = () => {
+    const entry = {
+      id: String(Date.now()), date: new Date(store.now()).toISOString(), zone: 'face',
+      quality: { brightness: q.brightness, sharpness: q.sharpness, clipped: q.clipped },
+      redness: q.redness, counts: countLesions(markers), markers, method: 'user-tagged',
+    };
+    if (P.settings.keepPhotos) {
+      const small = document.createElement('canvas');
+      const s = 320 / Math.max(photo.width, photo.height);
+      small.width = photo.width * s; small.height = photo.height * s;
+      small.getContext('2d').drawImage(photo, 0, 0, small.width, small.height);
+      entry.photo = small.toDataURL('image/jpeg', 0.6);
+    }
+    P.scans.push(entry);
+    const a = assess(P, store.now());
+    P.assessments.push(slimAssessment(a));
+    if (P.scans.length === 1 && a.level < 3) {
+      // Baseline replaces the interview estimate: rebuild the starting plan from real counts.
+      const { plan, log } = initialPlan(P, a, store.now());
+      if (JSON.stringify({ ...plan, startDate: 0, lastAddedDate: 0 }) !== JSON.stringify({ ...P.plan, startDate: 0, lastAddedDate: 0 })) {
+        P.plan = { ...plan, startDate: P.plan.startDate };
+        P.routineLog.push(...log.map((l) => ({ ...l, why: `Baseline scan: ${l.why}` })));
+      }
+    }
+    persist();
+    go(a.level === 3 ? '/refer' : P.scans.length === 1 ? '/home' : '/checkin');
+  };
+}
+
+// ---------------- Check-in ----------------
+
+function checkin() {
+  html(`
+  <section>
+    <h2>2-week check-in</h2>
+    <form id="f">
+      <label class="field">Midday oiliness <output id="o1">5</output>/10<input type="range" name="oiliness" min="0" max="10" value="5" oninput="o1.value=value"></label>
+      <label class="field">Stinging or burning <output id="o2">0</output>/10<input type="range" name="stinging" min="0" max="10" value="0" oninput="o2.value=value"></label>
+      <label class="field">New spots this week<input type="number" name="newSpots" min="0" max="99" value="0" inputmode="numeric"></label>
+      <label class="field">Days a week you used the routine <output id="o3">6</output>/7<input type="range" name="adherence" min="0" max="7" value="6" oninput="o3.value=value"></label>
+      <label class="field">How much does your skin bother you day to day? <output id="o4">3</output>/10<input type="range" name="qol" min="0" max="10" value="3" oninput="o4.value=value"></label>
+      ${check('irritation', 'Redness, peeling or tightness after products', false)}
+      <h3>Safety check</h3>
+      ${safetyChecks({})}
+      ${check('nodules', 'New deep, painful lumps', false)}
+      <button class="btn primary" type="submit">Update my routine</button>
+    </form>
+    <div id="out"></div>
+  </section>`);
+  document.getElementById('f').onsubmit = (e) => {
+    e.preventDefault();
+    const f = e.target.elements;
+    const c = {
+      date: new Date(store.now()).toISOString(),
+      oiliness: +f.oiliness.value, stinging: +f.stinging.value, newSpots: +f.newSpots.value,
+      adherence: +f.adherence.value, qol: +f.qol.value, irritation: f.irritation.checked,
+    };
+    readSafety(f, P.safety);
+    if (f.nodules.checked && P.scans.length) P.scans.at(-1).counts.nodule = Math.max(1, P.scans.at(-1).counts.nodule);
+    const res = adapt(P, c, store.now());
+    P.plan = res.plan;
+    P.adaptCycles = res.adaptCycles;
+    P.routineLog.push(...res.log);
+    P.checkins.push({ ...c, outcome: res.outcome });
+    P.assessments.push(slimAssessment(res.assessment));
+    if (res.outcome === 'refer') P.escalations.push({ date: c.date, reasons: [...res.assessment.redFlags.map((x) => x.text), ...res.assessment.reasons] });
+    persist();
+    if (res.outcome === 'refer') return go('/refer');
+    document.getElementById('f').remove();
+    document.getElementById('out').innerHTML = `
+      <div class="card"><b>${OUTCOME_TEXT[res.outcome]}</b>
+      ${res.log.map((l) => `<p>→ <b>${esc(l.change)}</b><br><small>${esc(l.why)}</small></p>`).join('')}
+      <div class="row"><a class="btn primary" href="#/routine">See my routine</a><a class="btn ghost" href="#/home">Home</a></div></div>`;
+  };
+}
+
+// ---------------- Routine ----------------
+
+function routine() {
+  if (!P.plan) return go('/home');
+  const r = buildRoutine(P.plan, P);
+  const list = (items) => items.map((s, i) => `
+    <li><span class="stepno">${i + 1}</span><div><b>${esc(s.product.name)}</b><small>${esc(s.how)}</small><p>${esc(s.why)}</p></div></li>`).join('');
+  html(`
+  <section>
+    <h2>Your routine</h2>
+    <div class="card"><h3>☀ Morning</h3><ol class="steps">${list(r.am)}</ol></div>
+    <div class="card"><h3>☾ Evening</h3><ol class="steps">${list(r.pm)}</ol></div>
+    ${r.notes.map((n) => `<div class="note">${esc(n)}</div>`).join('')}
+    <h3>Why it changed</h3>
+    <ol class="log">${[...P.routineLog].reverse().map((l) => `<li><small>${fmtDate(l.date)}</small><b>${esc(l.change)}</b><span>${esc(l.why)}</span></li>`).join('')}</ol>
+  </section>`);
+}
+
+// ---------------- Passport ----------------
+
+function passport() {
+  const a = assess(P, store.now());
+  const row = (k, v) => `<tr><th>${k}</th><td>${v || '–'}</td></tr>`;
+  html(`
+  <section>
+    <h2>Skin passport</h2>
+    <p class="fine">Everything below stays on this device.</p>
+    <div class="card"><h3>Profile</h3><table class="kv">
+      ${row('Age range', esc(P.profile.ageRange))}${row('Skin type', esc(P.profile.skinType))}${row('Phototype', esc(P.profile.phototype))}${row('Climate', esc(P.profile.climate))}</table></div>
+    <div class="card"><h3>Concerns</h3><table class="kv">
+      ${row('Main concern', esc(CONCERNS.find((c) => c.id === P.concerns.main)?.label))}${row('Duration', esc(P.concerns.duration))}
+      ${row('Triggers', esc(P.concerns.triggers.join(', ')))}${row('Tried before', esc(P.concerns.previous))}
+      ${row('Prescriptions', esc(P.concerns.prescriptions.map((id) => PRESCRIPTIONS.find((r) => r.id === id).label).join(', ')))}</table></div>
+    <div class="card"><h3>Scores</h3><table class="kv">
+      ${row('Severity level', `${a.level} · ${LEVELS[a.level].name}`)}${row('Acne grade (GEA-style estimate)', `${a.grade} / 5`)}
+      ${row('Progress', a.progress.status.replace('_', ' '))}${row('Adaptations used', `${P.adaptCycles} of 2`)}</table></div>
+    <div class="card"><h3>Scans (${P.scans.length})</h3>
+      ${P.scans.length ? `<table><tr><th>Date</th><th>C</th><th>P</th><th>Pu</th><th>N</th><th>M</th><th>Red</th></tr>
+      ${P.scans.map((s) => `<tr><td>${fmtDate(s.date)}${s.photo ? ` <img src="${s.photo}" alt="" class="thumb">` : ''}</td><td>${s.counts.comedone}</td><td>${s.counts.papule}</td><td>${s.counts.pustule}</td><td>${s.counts.nodule}</td><td>${s.counts.mark}</td><td>${s.redness ?? '–'}</td></tr>`).join('')}</table>` : '<p>No scans yet.</p>'}</div>
+    <div class="card"><h3>Outcomes</h3><table class="kv">
+      ${row('Check-ins', P.checkins.length)}${row('Average adherence', P.checkins.length ? `${(P.checkins.reduce((s, c) => s + c.adherence, 0) / P.checkins.length).toFixed(1)} days/week` : '')}
+      ${row('Irritation reports', P.checkins.filter((c) => c.irritation || c.stinging >= 6).length)}${row('Escalations', P.escalations.length)}</table></div>
+    <div class="card"><h3>Privacy</h3>
+      <label class="choice"><input type="checkbox" id="kp" ${P.settings.keepPhotos ? 'checked' : ''}><span>Keep scan photos on this device</span></label>
+      <div class="row"><button class="btn ghost" id="export">Export passport (JSON)</button><button class="btn danger" id="del">Delete my passport</button></div></div>
+    <div class="card demo"><h3>Demo tools</h3><p class="fine">For pitching: move the app clock forward to simulate the 2-week loop.</p>
+      <div class="row"><button class="btn ghost" id="adv">+14 days</button><button class="btn ghost" id="reset">Reset clock</button></div></div>
+  </section>`);
+  document.getElementById('kp').onchange = (e) => {
+    P.settings.keepPhotos = e.target.checked;
+    if (!e.target.checked) P.scans.forEach((s) => delete s.photo);
+    persist(); render();
+  };
+  document.getElementById('export').onclick = () => store.exportJson(P);
+  document.getElementById('del').onclick = () => { store.wipe(); P = null; go('/welcome'); };
+  document.getElementById('adv').onclick = () => { store.advanceClock(14); render(); };
+  document.getElementById('reset').onclick = () => { localStorage.removeItem('skinloop.clockOffsetDays'); render(); };
+}
+
+// ---------------- Learn ----------------
+
+function learn() {
+  html(`
+  <section>
+    <h2>How SkinLoop decides</h2>
+    <h3>Severity levels</h3>
+    ${LEVELS.map((l) => levelBadge(l.level)).join('')}
+    <div class="note">Red flags are fixed rules, never AI: a changing, asymmetric or bleeding mole; pain, fever or pus; rapid spread; eye involvement; pregnancy with acne-medication questions; no improvement after two adaptations.</div>
+    <h3>Condition pathways</h3>
+    ${PATHWAYS.map((p) => `<details class="card"><summary><b>${p.title}</b> <em class="tag">${p.status}</em></summary>
+      <dl><dt>What goes wrong</dt><dd>${p.mechanism}</dd><dt>What skin needs</dt><dd>${p.needs}</dd><dt>La Roche-Posay</dt><dd>${p.products}</dd>
+      <dt>Phone tracks</dt><dd>${p.tracks}</dd><dt>Refer when</dt><dd>${p.refer}</dd></dl></details>`).join('')}
+    <h3>What the app may adjust</h3>
+    <div class="scroll"><table><tr><th>Active</th><th>EU status</th><th>App can adjust?</th></tr>
+    ${ACTIVES.map((a) => `<tr><td>${a.active}</td><td>${a.status}</td><td>${a.app}</td></tr>`).join('')}</table></div>
+    <p class="fine">EU limits are from the project brief and still to be verified against CosIng and the current Annexes.</p>
+    <h3>What a phone can and can't measure</h3>
+    <ul class="bullets"><li>Can: lesion counts and types, redness vs your own baseline, visible marks, texture.</li>
+    <li>Can't: barrier function, hydration, sebum quantity, anything diagnostic. A pharmacy device can add those later.</li></ul>
+    ${P ? '' : '<a class="btn primary" href="#/welcome">Back</a>'}
+  </section>`);
+}
+
+// ---------------- Demo data (runs through the real rules engine) ----------------
+
+function buildDemo() {
+  store.wipe();
+  const p = store.newPassport();
+  Object.assign(p.profile, { ageRange: '18-24', skinType: 'oily', phototype: 'IV', climate: 'hot-humid' });
+  Object.assign(p.concerns, { main: 'acne', duration: '3-12m', triggers: ['stress', 'sport/sweat'] });
+  Object.assign(p.selfEstimate, { redSpots: 'several', comedones: 'many', marks: true });
+  const t = store.now();
+  const D = 86400000;
+  const series = [
+    { d: 42, c: { comedone: 16, papule: 7, pustule: 4, nodule: 0, mark: 5 }, red: 14.2 },
+    { d: 28, c: { comedone: 15, papule: 7, pustule: 3, nodule: 0, mark: 5 }, red: 13.9, ci: { stinging: 7, irritation: true, adherence: 6 } },
+    { d: 14, c: { comedone: 11, papule: 5, pustule: 2, nodule: 0, mark: 6 }, red: 12.8, ci: { stinging: 1, irritation: false, adherence: 6 } },
+    { d: 0, c: { comedone: 8, papule: 3, pustule: 1, nodule: 0, mark: 6 }, red: 11.9, ci: { stinging: 1, irritation: false, adherence: 7 } },
+  ];
+  p.createdAt = new Date(t - 42 * D).toISOString();
+  series.forEach((s, i) => {
+    const at = t - s.d * D;
+    p.scans.push({ id: String(at), date: new Date(at).toISOString(), zone: 'face', counts: s.c, redness: s.red, markers: [], method: 'demo' });
+    if (i === 0) {
+      const a = assess(p, at);
+      p.assessments.push(slimAssessment(a));
+      const { plan, log } = initialPlan(p, a, at);
+      p.plan = plan; p.routineLog.push(...log);
+    } else {
+      const ci = { date: new Date(at).toISOString(), oiliness: 5, newSpots: 2, qol: 3, ...s.ci };
+      const r = adapt(p, ci, at);
+      p.plan = r.plan; p.adaptCycles = r.adaptCycles; p.routineLog.push(...r.log);
+      p.checkins.push({ ...ci, outcome: r.outcome });
+      p.assessments.push(slimAssessment(r.assessment));
+    }
+  });
+  return p;
+}
+
+render();
+
+if ('serviceWorker' in navigator && location.protocol === 'https:') {
+  navigator.serviceWorker.register('./sw.js').catch(() => {});
+}
