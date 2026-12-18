@@ -76,6 +76,17 @@ const radio = (name, opts, val) => opts.map(([v, l, d]) => `
 const check = (name, label, val, hint = '') => `
   <label class="choice"><input type="checkbox" name="${name}" ${val ? 'checked' : ''}><span>${label}${hint ? `<small>${hint}</small>` : ''}</span></label>`;
 
+// "None of the above": ticking it clears the others; ticking any other clears it.
+const SAFETY_KEYS = ['moleChange', 'painFeverPus', 'rapidSpread', 'eye', 'oozing'];
+const RX_KEYS = () => PRESCRIPTIONS.map((r) => `rx_${r.id}`);
+function wireNone(form, noneName, names) {
+  const none = form.elements[noneName];
+  const others = names.map((n) => form.elements[n]).filter(Boolean);
+  none.addEventListener('change', () => { if (none.checked) others.forEach((o) => { o.checked = false; }); });
+  others.forEach((o) => o.addEventListener('change', () => { if (o.checked) none.checked = false; }));
+}
+const anyTicked = (f, names) => names.some((n) => f[n]?.checked);
+
 // Explicit consent (GDPR Art. 9(2)(a)) is collected BEFORE any health information is asked for.
 // Under-16s need a parent or guardian (Art. 8: the strictest EU age is used for every country).
 const AGES = [['under13', 'Under 13'], ['13-15', '13–15'], ['16-17', '16–17'], ['18-24', '18–24'], ['25-34', '25–34'], ['35+', '35+']];
@@ -192,9 +203,11 @@ const STEPS = [
   },
   {
     title: 'Treatments and health',
+    mount: () => wireNone(document.getElementById('f'), 'rx_none', RX_KEYS()),
     body: (d) => `
       <fieldset><legend>Do you currently use any of these? <small>(prescribed)</small></legend>
         ${PRESCRIPTIONS.map((r) => check(`rx_${r.id}`, r.label, d.concerns.prescriptions.includes(r.id))).join('')}
+        ${check('rx_none', '<b>None of the above</b>', d.answers?.rxNone)}
       </fieldset>
       <label class="field">What have you tried before? <small>(optional)</small><input name="previous" maxlength="200" value="${esc(d.concerns.previous)}"></label>
       ${check('pregnant', 'I am pregnant or trying to conceive', d.concerns.pregnant, 'Optional. Used only to leave out ingredients to avoid in pregnancy.')}
@@ -202,17 +215,23 @@ const STEPS = [
       ${check('hormonalSigns', 'Irregular periods or unusual hair growth', d.concerns.hormonalSigns, 'other hormonal signs')}`,
     read: (f, d) => {
       d.concerns.prescriptions = PRESCRIPTIONS.filter((r) => f[`rx_${r.id}`].checked).map((r) => r.id);
+      d.answers = { ...d.answers, rxNone: f.rx_none.checked };
       d.concerns.previous = f.previous.value.trim();
       d.concerns.pregnant = f.pregnant.checked;
       d.safety.rxQuestion = f.rxQuestion.checked;
       d.concerns.hormonalSigns = f.hormonalSigns.checked;
-      return null;
+      return d.concerns.prescriptions.length || f.rx_none.checked ? null : 'Please tick the treatments you use, or "None of the above".';
     },
   },
   {
     title: 'Safety check',
-    body: (d) => `<p>These questions are checked by fixed rules, not by AI. Tick anything that applies today.</p>${safetyChecks(d.safety)}`,
-    read: (f, d) => { readSafety(f, d.safety); return null; },
+    body: (d) => `<p>These questions are checked by fixed rules, not by AI. Tick anything that applies today, or <b>None of the above</b>.</p>${safetyChecks(d.safety)}${check('safety_none', '<b>None of the above</b>', d.answers?.safetyNone)}`,
+    mount: () => wireNone(document.getElementById('f'), 'safety_none', SAFETY_KEYS),
+    read: (f, d) => {
+      readSafety(f, d.safety);
+      d.answers = { ...d.answers, safetyNone: f.safety_none.checked };
+      return anyTicked(f, SAFETY_KEYS) || f.safety_none.checked ? null : 'Please tick what applies today, or "None of the above".';
+    },
   },
 ];
 
@@ -226,7 +245,7 @@ function safetyChecks(s) {
   ].map(([k, l]) => check(k, l, s[k])).join('');
 }
 function readSafety(f, s) {
-  ['moleChange', 'painFeverPus', 'rapidSpread', 'eye', 'oozing'].forEach((k) => { s[k] = f[k].checked; });
+  SAFETY_KEYS.forEach((k) => { s[k] = f[k].checked; });
 }
 
 function interview() {
@@ -712,16 +731,20 @@ function checkin() {
       <h3>Safety check</h3>
       ${safetyChecks({})}
       ${check('nodules', 'New deep, painful lumps', false)}
+      ${check('safety_none', '<b>None of the above</b>', false)}
+      <p class="error" id="err" role="alert"></p>
       <button class="btn primary" type="submit">Update my routine</button>
     </form>
     <div id="out"></div>
   </section>`);
+  wireNone(document.getElementById('f'), 'safety_none', [...SAFETY_KEYS, 'nodules']);
   document.querySelectorAll('#f input[type=range]').forEach((r) => {
     r.addEventListener('input', () => { r.previousElementSibling.value = r.value; });
   });
   document.getElementById('f').onsubmit = (e) => {
     e.preventDefault();
     const f = e.target.elements;
+    if (!anyTicked(f, [...SAFETY_KEYS, 'nodules']) && !f.safety_none.checked) { document.getElementById('err').textContent = 'Safety check: please tick what applies, or "None of the above".'; return; }
     const c = {
       date: new Date(store.now()).toISOString(),
       oiliness: +f.oiliness.value, stinging: +f.stinging.value, newSpots: +f.newSpots.value,
