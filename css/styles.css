@@ -152,3 +152,4 @@ dl dd { margin: 2px 0 0; font-size: .9rem; }
 .essentials small { color: var(--ink-2); text-transform: uppercase; letter-spacing: .03em; font-size: .72rem; }
 .essentials p { margin: 2px 0 0; font-size: .88rem; }
 .steps li .pack { align-self: flex-start; }
+.kpis .of { font-size: .7em; font-weight: 500; color: var(--ink-2); }

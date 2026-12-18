@@ -45,6 +45,26 @@ export const PRODUCTS = {
     role: 'Calms and repairs: 5% panthenol, madecassoside, Tribioma',
     kind: 'repair',
   },
+  lipikarSyndet: {
+    name: 'Lipikar Syndet AP+',
+    role: 'Soap-free (syndet) cleansing for very dry, atopic-prone skin',
+    kind: 'cleanser',
+  },
+  lipikarBaume: {
+    name: 'Lipikar Baume AP+M',
+    role: 'Lipid-replenishing balm: Aqua Posae Filiformis + Microresyl, 20% shea butter, 4% niacinamide',
+    kind: 'moisturiser',
+  },
+  rosaliac: {
+    name: 'Toleriane Rosaliac AR',
+    role: 'Soothes redness-prone skin: Sphingobioma, Neurosensine, thermal spring water, green colour-correcting pigments',
+    kind: 'moisturiser',
+  },
+  keriumDS: {
+    name: 'Kerium DS',
+    role: 'Anti-dandruff care for a flaky, itchy scalp: salicylic acid + LHA, niacinamide',
+    kind: 'shampoo',
+  },
   anthelios: {
     name: 'Anthelios SPF 50+',
     role: 'Daily broad-spectrum protection: UV darkens marks and worsens redness',
@@ -54,8 +74,8 @@ export const PRODUCTS = {
 
 export const LEVELS = [
   { level: 0, name: 'Skin type / concern', does: 'Routine + coaching' },
-  { level: 1, name: 'Mild, condition-prone', does: 'Dermocosmetic routine, track every 2–4 weeks' },
-  { level: 2, name: 'Moderate, needs supervision', does: 'Routine as adjunct + expert check offered; refer if no progress by week 8' },
+  { level: 1, name: 'Mild, condition-prone', does: 'Dermocosmetic routine, track every 2 weeks' },
+  { level: 2, name: 'Moderate, needs supervision', does: 'Routine + expert check offered; refer if there is no progress' },
   { level: 3, name: 'Medical: refer', does: 'Stop, explain why, connect to a dermatologist' },
 ];
 
@@ -73,10 +93,10 @@ export const RETINOID_RX = ['adapalene', 'tretinoin', 'isotretinoin'];
 export const CONCERNS = [
   { id: 'acne', label: 'Spots, blackheads, breakouts', live: true },
   { id: 'marks', label: 'Post-acne marks, dark spots', live: true },
-  { id: 'dry', label: 'Very dry, atopic-prone skin', live: false },
-  { id: 'redness', label: 'Redness, sensitivity, flushing', live: false },
-  { id: 'barrier', label: 'Irritated, damaged skin', live: false },
-  { id: 'scalp', label: 'Flaky, itchy scalp', live: false },
+  { id: 'dry', label: 'Very dry, atopic-prone skin', live: true },
+  { id: 'redness', label: 'Redness, sensitivity, flushing', live: true },
+  { id: 'barrier', label: 'Irritated, damaged skin', live: true },
+  { id: 'scalp', label: 'Flaky, itchy scalp', live: true },
 ];
 
 export const LESION_TYPES = [
@@ -105,7 +125,7 @@ export const PATHWAYS = [
     refer: 'A spot that changes shape, colour or size, has irregular borders, or bleeds. Melanoma screening is never an app task.',
   },
   {
-    id: 'dry', title: 'Atopic-prone, very dry skin', status: 'Roadmap',
+    id: 'dry', title: 'Atopic-prone, very dry skin', status: 'Live: questionnaire + redness',
     mechanism: 'Weaker barrier (filaggrin, ceramide deficit), high water loss, S. aureus overgrowth, itch–scratch cycle.',
     needs: 'Lipid replenishment, soap-free cleansing, anti-itch soothing, daily emollient.',
     products: 'Lipikar Baume AP+M, Lipikar Syndet AP+.',
@@ -113,7 +133,7 @@ export const PATHWAYS = [
     refer: 'Oozing, crusting, yellow scabs, widespread flare, disrupted sleep, no response in 2 weeks.',
   },
   {
-    id: 'redness', title: 'Sensitive, redness-prone skin', status: 'Roadmap',
+    id: 'redness', title: 'Sensitive, redness-prone skin', status: 'Live: redness vs your baseline',
     mechanism: 'Neurovascular hyper-reactivity, innate-immune over-activation, impaired barrier, Demodex.',
     needs: 'Neurosensory soothing, barrier repair, high UV protection, minimal formulas, trigger avoidance.',
     products: 'Toleriane Rosaliac AR, Rosaliac AR SPF 30, Toleriane cleansers.',
@@ -121,7 +141,7 @@ export const PATHWAYS = [
     refer: 'Papules or pustules, eye symptoms, thickening skin on the nose.',
   },
   {
-    id: 'barrier', title: 'Damaged or irritated barrier', status: 'Used inside acne pathway',
+    id: 'barrier', title: 'Damaged or irritated barrier', status: 'Live: stinging + redness',
     mechanism: 'Over-exfoliation, irritating actives, cold and wind, side effects of medical acne treatment.',
     needs: 'Occlusion, repair support, soothing, pausing irritants.',
     products: 'Cicaplast Baume B5+.',
@@ -129,12 +149,12 @@ export const PATHWAYS = [
     refer: 'Open wounds, burns, signs of infection.',
   },
   {
-    id: 'scalp', title: 'Flaky, itchy scalp', status: 'Later phase',
+    id: 'scalp', title: 'Flaky, itchy scalp', status: 'Live: questionnaire only (no scalp photos)',
     mechanism: 'Malassezia yeast, sebum and inflammation.',
     needs: 'Keratolytic + soothing care.',
     products: 'Kerium DS.',
-    tracks: 'Scalp photos are hard to standardise on a phone.',
-    refer: 'Persistent or spreading plaques.',
+    tracks: 'Flaking and itch (self-report, 0–10). Scalp photos are hard to standardise on a phone, so none are taken.',
+    refer: 'Patchy hair loss, thick red plaques or a rash spreading past the hairline, signs of infection, no improvement after two adaptations.',
   },
 ];
 

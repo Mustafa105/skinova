@@ -1,6 +1,6 @@
 // Network-first service worker: works offline after the first visit, never serves stale code when online.
-const CACHE = 'skinova-v5';
-const ASSETS = ['./', 'index.html', 'css/styles.css', 'js/app.js', 'js/rules.js', 'js/content.js', 'js/analysis.js', 'js/store.js', 'js/detector.js', 'js/products.js', 'icon.svg', 'manifest.webmanifest'];
+const CACHE = 'skinova-v6';
+const ASSETS = ['./', 'index.html', 'css/styles.css', 'js/app.js', 'js/rules.js', 'js/content.js', 'js/analysis.js', 'js/store.js', 'js/detector.js', 'js/products.js', 'js/care.js', 'icon.svg', 'manifest.webmanifest'];
 
 self.addEventListener('install', (e) => {
   e.waitUntil(caches.open(CACHE).then((c) => c.addAll(ASSETS)).then(() => self.skipWaiting()));

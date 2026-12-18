@@ -6,6 +6,7 @@ import {
 import { analyseImage } from './analysis.js';
 import { detectLesions, detectorInfo, warmUp } from './detector.js';
 import { productPicture, essentials } from './products.js';
+import { isCare, SYMPTOM, ROSACEA_BUMPS } from './care.js';
 import * as store from './store.js';
 
 const $app = document.getElementById('app');
@@ -75,6 +76,68 @@ const radio = (name, opts, val) => opts.map(([v, l, d]) => `
   <label class="choice"><input type="radio" name="${name}" value="${v}" ${val === v ? 'checked' : ''} ${d ? 'disabled' : ''}><span>${l}</span></label>`).join('');
 const check = (name, label, val, hint = '') => `
   <label class="choice"><input type="checkbox" name="${name}" ${val ? 'checked' : ''}><span>${label}${hint ? `<small>${hint}</small>` : ''}</span></label>`;
+const slider = (name, label, val = 5) => `
+  <label class="field">${label} <output>${val}</output>/10<input type="range" name="${name}" min="0" max="10" value="${val}"></label>`;
+const wireSliders = () => document.querySelectorAll('#f input[type=range]').forEach((r) => {
+  r.addEventListener('input', () => { r.previousElementSibling.value = r.value; });
+});
+
+// ---- Questions for the non-acne pathways (very dry, redness, irritated barrier, scalp) ----
+const CARE_NOW = {
+  dry: {
+    body: (c) => `
+      ${slider('symptom', SYMPTOM.dry.question, c.symptom ?? 5)}
+      <fieldset><legend>Nights a week the itch wakes you</legend><div class="chips">${radio('sleep', [['0', 'None'], ['1-2', '1–2'], ['3-4', '3–4'], ['5+', '5 or more']], c.sleep)}</div></fieldset>
+      <fieldset><legend>How much skin is affected?</legend>${radio('extent', [['small', 'A few small patches'], ['several', 'Several areas'], ['widespread', 'Large parts of my body']], c.extent)}</fieldset>`,
+    read: (f, c) => {
+      c.sleep = f.sleep?.value || ''; c.extent = f.extent?.value || '';
+      return c.sleep && c.extent ? null : 'Please answer both questions about sleep and how much skin is affected.';
+    },
+    checks: [['extent_wide', 'The dryness now covers large parts of my body'], ['sleep_most', 'The itch wakes me most nights']],
+  },
+  redness: {
+    body: (c) => `
+      ${slider('symptom', SYMPTOM.redness.question, c.symptom ?? 5)}
+      <fieldset><legend>How often do you flush?</legend><div class="chips">${radio('flushDays', [['0', 'Rarely'], ['1-3', '1–3 days a week'], ['4-6', '4–6 days a week'], ['daily', 'Every day']], c.flushDays)}</div></fieldset>
+      ${slider('stinging', 'Stinging or burning', c.stinging ?? 0)}
+      ${check('bumps', 'Red bumps or pus spots in the red areas', c.bumps)}
+      ${check('noseThick', 'Skin on the nose getting thicker or bumpier', c.noseThick)}`,
+    read: (f, c) => {
+      c.flushDays = f.flushDays?.value || ''; c.stinging = +f.stinging.value; c.bumps = f.bumps.checked; c.noseThick = f.noseThick.checked;
+      return c.flushDays ? null : 'Please say how often you flush.';
+    },
+    checks: [['bumps', 'Red bumps or pus spots in the red areas'], ['noseThick', 'Skin on the nose getting thicker or bumpier']],
+  },
+  barrier: {
+    body: (c) => `
+      ${slider('symptom', SYMPTOM.barrier.question, c.symptom ?? 5)}
+      <fieldset><legend>What do you think caused it? <small>(tick any)</small></legend>
+        ${[['actives', 'Retinol, acids or scrubs'], ['medication', 'A prescribed treatment, e.g. for acne'], ['weather', 'Cold, wind or sun'], ['procedure', 'A peel, laser or salon treatment'], ['unsure', 'Not sure']]
+          .map(([v, l]) => check(`cause_${v}`, l, (c.cause || []).includes(v))).join('')}
+      </fieldset>
+      ${check('wounds', 'Open wounds, burns or raw, weeping skin', c.wounds)}`,
+    read: (f, c) => {
+      c.cause = ['actives', 'medication', 'weather', 'procedure', 'unsure'].filter((v) => f[`cause_${v}`].checked);
+      c.wounds = f.wounds.checked;
+      return null;
+    },
+    checks: [['wounds', 'Open wounds, burns or raw, weeping skin']],
+  },
+  scalp: {
+    body: (c) => `
+      ${slider('symptom', SYMPTOM.scalp.question, c.symptom ?? 5)}
+      ${check('hairLoss', 'Patches of hair loss', c.hairLoss)}
+      ${check('plaques', 'Thick red patches, or a rash spreading past the hairline onto the face or neck', c.plaques)}`,
+    read: (f, c) => { c.hairLoss = f.hairLoss.checked; c.plaques = f.plaques.checked; return null; },
+    checks: [['hairLoss', 'Patches of hair loss'], ['plaques', 'Thick red patches, or a rash spreading past the hairline']],
+  },
+};
+// Check-in answers that map back onto the passport's pathway answers.
+const applyCareCheck = (care, name, on) => {
+  if (name === 'extent_wide') { if (on) care.extent = 'widespread'; return; }
+  if (name === 'sleep_most') { if (on) care.sleep = '5+'; return; }
+  care[name] = on;
+};
 
 // "None of the above": ticking it clears the others; ticking any other clears it.
 const SAFETY_KEYS = ['moleChange', 'painFeverPus', 'rapidSpread', 'eye', 'oozing'];
@@ -147,18 +210,20 @@ const STEPS = [
       <fieldset><legend>What bothers you most?</legend>${radio('main', CONCERNS.map((c) => [c.id, c.live ? c.label : `${c.label} <em class="tag">coming soon</em>`, !c.live]), d.concerns.main)}</fieldset>
       <fieldset><legend>For how long?</legend><div class="chips">${radio('duration', [['<3m', 'Under 3 months'], ['3-12m', '3–12 months'], ['>1y', 'Over a year']], d.concerns.duration)}</div></fieldset>
       <fieldset><legend>What makes it worse? <small>(optional)</small></legend><div class="chips">
-        ${['stress', 'periods', 'sport/sweat', 'face mask', 'sun', 'new products'].map((t) => check(`trig_${t}`, t, d.concerns.triggers.includes(t))).join('')}
+        ${['stress', 'periods', 'sport/sweat', 'face mask', 'sun', 'heat', 'cold/wind', 'alcohol/spicy food', 'new products'].map((t) => check(`trig_${t}`, t, d.concerns.triggers.includes(t))).join('')}
       </div></fieldset>`,
     read: (f, d) => {
       d.concerns.main = f.main?.value || 'acne';
       d.concerns.duration = f.duration?.value || '';
-      d.concerns.triggers = ['stress', 'periods', 'sport/sweat', 'face mask', 'sun', 'new products'].filter((t) => f[`trig_${t}`].checked);
+      d.concerns.triggers = ['stress', 'periods', 'sport/sweat', 'face mask', 'sun', 'heat', 'cold/wind', 'alcohol/spicy food', 'new products'].filter((t) => f[`trig_${t}`].checked);
       return null;
     },
   },
   {
     title: 'Your skin right now',
-    body: (d) => `
+    mount: () => wireSliders(),
+    body: (d) => isCare(d) ? `${CARE_NOW[d.concerns.main].body(d.care || {})}
+      <p class="fine">${d.concerns.main === 'scalp' ? 'Your answers set your starting point; every check-in is compared with it.' : 'Your answers set your starting point. An optional photo in the next step measures redness and checks for spots.'}</p>` : `
       <fieldset><legend>Red or pus-filled spots on your face today</legend><div class="chips">${radio('redSpots', [['none', 'None'], ['few', '1–5'], ['several', '6–15'], ['many', '16+']], d.selfEstimate.redSpots)}</div></fieldset>
       <fieldset><legend>Blackheads or whiteheads</legend><div class="chips">${radio('comedones', [['none', 'None'], ['few', 'A few'], ['many', 'Many']], d.selfEstimate.comedones)}</div></fieldset>
       ${check('nodules', 'Deep, painful lumps under the skin', d.selfEstimate.nodules, 'nodules or cysts')}
@@ -166,6 +231,11 @@ const STEPS = [
       ${check('scarring', 'Pitted or raised scars from acne', d.safety.scarring)}
       <p class="fine">An optional photo in the next step replaces these estimates with real counts.</p>`,
     read: (f, d) => {
+      if (isCare(d)) {
+        d.care = d.care || {};
+        d.care.symptom = +f.symptom.value;
+        return CARE_NOW[d.concerns.main].read(f, d.care);
+      }
       d.selfEstimate.redSpots = f.redSpots?.value || 'none';
       d.selfEstimate.comedones = f.comedones?.value || 'none';
       d.selfEstimate.nodules = f.nodules.checked;
@@ -179,27 +249,37 @@ const STEPS = [
     title: 'Photo check',
     optional: true,
     body: (d) => {
-      const intro = `<p class="note"><b>Optional step.</b> A photo lets Skinova count your spots instead of using your estimates, so your starting level and routine are more accurate. You can skip it and scan later from the Scan tab.</p>`;
+      if (d.concerns.main === 'scalp') {
+        return '<p class="note">No photo needed. Scalp photos are hard to take the same way each time on a phone, so Skinova tracks your scalp with your answers instead.</p>';
+      }
+      const care = isCare(d);
+      const intro = care
+        ? '<p class="note"><b>Optional step.</b> A photo measures your redness, so later scans can show whether it goes down. It also checks for spots. You can skip it and scan later from the Scan tab.</p>'
+        : '<p class="note"><b>Optional step.</b> A photo lets Skinova count your spots instead of using your estimates, so your starting level and routine are more accurate. You can skip it and scan later from the Scan tab.</p>';
       if (!d.pendingScan) return `${intro}${captureMarkup()}`;
       const c = d.pendingScan.counts;
       return `${intro}
-        <div class="card"><div class="ok-pill">✓ Photo counted</div>
-          <div class="kpis">
+        <div class="card"><div class="ok-pill">✓ Photo ${care ? 'analysed' : 'counted'}</div>
+          <div class="kpis">${care ? `
+            <div><small>Redness index</small><b>${d.pendingScan.redness ?? '–'}</b></div>
+            <div><small>Inflamed spots</small><b>${inflammatory(c)}</b></div>
+            <div><small>Deep lumps</small><b>${c.nodule}</b></div>` : `
             <div><small>Inflamed spots</small><b>${inflammatory(c)}</b></div>
             <div><small>Blackheads/whiteheads</small><b>${c.comedone}</b></div>
-            <div><small>Marks</small><b>${c.mark}</b></div>
+            <div><small>Marks</small><b>${c.mark}</b></div>`}
           </div>
-          <p class="fine">These counts replace your estimates and become your baseline.${c.nodule ? ' Deep lumps were marked: the app will suggest a dermatologist.' : ''}</p>
-          <button type="button" class="btn ghost" id="dropPhoto">Remove photo and use my estimates</button>
+          <p class="fine">${care ? 'This photo becomes your baseline for redness.' : 'These counts replace your estimates and become your baseline.'}${c.nodule ? ' Deep lumps were marked: the app will suggest a dermatologist.' : ''}</p>
+          <button type="button" class="btn ghost" id="dropPhoto">Remove photo${care ? '' : ' and use my estimates'}</button>
         </div>`;
     },
     mount: (d) => {
+      if (d.concerns.main === 'scalp') return;
       const drop = document.getElementById('dropPhoto');
       if (drop) { drop.onclick = () => { delete d.pendingScan; render(); }; return; }
-      wireCapture((entry) => { d.pendingScan = entry; render(); }, { settings: d.settings, saveLabel: 'Use this result', skinType: d.profile.skinType });
+      wireCapture((entry) => { d.pendingScan = entry; render(); }, { settings: d.settings, saveLabel: 'Use this result', skinType: d.profile.skinType, pathway: d.concerns.main });
     },
     read: () => null,
-    nextLabel: (d) => (d.pendingScan ? 'Next' : 'Skip this step'),
+    nextLabel: (d) => (d.pendingScan || d.concerns.main === 'scalp' ? 'Next' : 'Skip this step'),
   },
   {
     title: 'Treatments and health',
@@ -278,6 +358,7 @@ function finishInterview() {
   // The optional interview photo becomes the baseline scan, so the level uses real counts.
   if (P.pendingScan) P.scans.push(keepReportedNodules(P.pendingScan, P));
   delete P.pendingScan;
+  if (isCare(P)) P.careLog = [{ date: new Date(store.now()).toISOString(), score: P.care.symptom ?? 5 }];
   const t = store.now();
   const a = assess(P, t);
   P.assessments.push(slimAssessment(a));
@@ -307,8 +388,12 @@ function result() {
     ${levelBadge(a.level)}
     <ul class="bullets">${a.reasons.map((r) => `<li>${esc(r)}</li>`).join('')}</ul>
     ${a.level === 0 ? essentialsCard(P.profile.skinType, 'Suggested everyday care') : ''}
-    ${a.level === 2 ? '<div class="note">An expert check is offered at this level. If there\'s no progress by week 8, the app will refer you to a dermatologist.</div>' : ''}
-    ${P.scans.length ? `
+    ${a.level === 2 ? `<div class="note">An expert check is offered at this level. ${isCare(P) ? 'If there\'s no improvement after the routine adjustments' : 'If there\'s no progress by week 8'}, the app will refer you to a dermatologist.</div>` : ''}
+    ${isCare(P) ? `
+    <p class="note">Based on your answers${P.scans.length ? ' and your photo' : ''}. Every 2 weeks a short check-in compares your ${esc(SYMPTOM[P.concerns.main].label.toLowerCase())} with today, and the routine adapts.</p>
+    <a class="btn primary" href="#/routine">See my routine</a>
+    ${P.concerns.main !== 'scalp' && !P.scans.length ? '<a class="btn ghost" href="#/scan">Take a photo to track redness</a>' : ''}
+    <a class="btn ghost" href="#/home">Go to my dashboard</a>` : P.scans.length ? `
     <p class="note">Based on your photo: your counts are saved as your baseline, and every later scan is measured against it.</p>
     <a class="btn primary" href="#/routine">See my routine</a>
     <a class="btn ghost" href="#/home">Go to my dashboard</a>` : `
@@ -323,7 +408,7 @@ function result() {
 // ---------------- Refer ----------------
 
 // Reasons that by themselves send someone to a doctor (the rest describe the spots).
-const isReferReason = (r) => /dermatologist|infection|week 8/i.test(r);
+const isReferReason = (r) => /dermatologist|doctor|infection|week 8/i.test(r);
 
 // Gentle care with pictures, for while someone waits for a doctor.
 function gentleCareCard() {
@@ -347,7 +432,7 @@ function refer() {
     <h3>Why</h3>
     <ul class="bullets">${[...a.redFlags.map((f) => f.text), ...a.reasons.filter(isReferReason)].map((r) => `<li>${esc(r)}</li>`).join('')}</ul>
     ${a.redFlags.length && !a.reasons.some(isReferReason) && a.reasons[0] ? `<p class="fine">Your skin otherwise: ${esc(a.reasons[0])} The app sends you to a doctor because of the warning sign above, not because of your spots.</p>` : ''}
-    ${gentleCareCard()}
+    ${P.concerns.main === 'scalp' ? '<div class="note">Until your appointment, wash with a mild shampoo and lukewarm water, and pause Kerium DS.</div>' : gentleCareCard()}
     <h3>Good to know</h3>
     <ul class="bullets">
       <li>Don't squeeze, pick or scrub.</li>
@@ -365,6 +450,14 @@ function refer() {
   document.getElementById('resolved').onclick = () => {
     Object.keys(P.safety).forEach((k) => { if (k !== 'scarring') P.safety[k] = false; });
     P.adaptCycles = 0;
+    if (isCare(P)) {
+      // The doctor has seen what triggered the referral: clear those answers and start tracking afresh.
+      const now = new Date(store.now()).toISOString();
+      Object.assign(P.care, { bumps: false, noseThick: false, wounds: false, hairLoss: false, plaques: false, lumps: false, doctorChecked: now });
+      if (P.care.extent === 'widespread') P.care.extent = 'several';
+      if (P.care.sleep === '5+') P.care.sleep = '3-4';
+      P.careLog = [{ date: now, score: P.careLog?.at(-1)?.score ?? P.care.symptom ?? 5 }];
+    }
     P.escalations.push({ date: new Date(store.now()).toISOString(), reasons: ['Marked as checked by a doctor'] });
     const a2 = assess(P, store.now());
     if (a2.level < 3) {
@@ -380,7 +473,7 @@ function refer() {
 // ---------------- Home ----------------
 
 function nextDue() {
-  const dates = [P.createdAt, ...P.scans.map((s) => s.date), ...P.checkins.map((c) => c.date)];
+  const dates = [P.createdAt, ...(isCare(P) ? [] : P.scans.map((s) => s.date)), ...P.checkins.map((c) => c.date)];
   const last = dates.sort().at(-1);
   return new Date(new Date(last).getTime() + 14 * 86400000);
 }
@@ -390,6 +483,7 @@ function home() {
   const a = assess(P, t);
   if (a.level === 3) return refer();
   const prog = a.progress;
+  const care = isCare(P);
   const due = nextDue();
   const overdue = due.getTime() <= t;
   const statusText = {
@@ -405,6 +499,7 @@ function home() {
     <p class="eyebrow">Week ${week} of your routine</p>
     <h2>Hello</h2>
     ${levelBadge(a.level)}
+    ${care ? careDashboard(a) : `
     <div class="card">
       <div class="kpis">
         <div><small>Inflamed spots</small><b>${inflammatory(a.counts)}</b></div>
@@ -413,15 +508,47 @@ function home() {
       </div>
       <p class="status status-${prog.status}">${statusText}${prog.change != null && prog.status !== 'baseline' ? ` · ${prog.change > 0 ? '+' : ''}${Math.round(prog.change * 100)}% vs baseline` : ''}</p>
       ${P.scans.length >= 2 ? chart(P.scans) : ''}
-    </div>
+    </div>`}
     <div class="card ${overdue ? 'due' : ''}">
       <b>${overdue ? 'Your 2-week check-in is due' : `Next check-in: ${fmtDate(due)}`}</b>
+      ${care ? `
+      <p>${P.concerns.main === 'scalp' ? 'Answer a few quick questions. The routine adapts to the result.' : 'Answer a few quick questions; a photo is optional and tracks redness.'}</p>
+      <div class="row"><a class="btn primary" href="#/checkin">Check in</a>${P.concerns.main !== 'scalp' ? '<a class="btn ghost" href="#/scan">Photo</a>' : ''}</div>` : `
       <p>${P.scans.length ? 'Scan, then answer 6 quick questions. The routine adapts to the result.' : 'Start with your baseline scan.'}</p>
-      <div class="row"><a class="btn primary" href="#/scan">Scan</a>${P.scans.length ? '<a class="btn ghost" href="#/checkin">Check in</a>' : ''}</div>
+      <div class="row"><a class="btn primary" href="#/scan">Scan</a>${P.scans.length ? '<a class="btn ghost" href="#/checkin">Check in</a>' : ''}</div>`}
     </div>
     ${P.routineLog.length ? `<div class="card"><small class="eyebrow">Latest routine change</small><p><b>${esc(P.routineLog.at(-1).change)}</b><br>${esc(P.routineLog.at(-1).why)}</p><a href="#/routine">Open routine →</a></div>` : ''}
   </section>`);
   wireChart();
+}
+
+// Dashboard card for the non-acne pathways: the tracked symptom against the user's own start.
+function careDashboard(a) {
+  const sym = SYMPTOM[P.concerns.main];
+  const prog = a.progress;
+  const log = [...(P.careLog || [])].sort((x, y) => new Date(x.date) - new Date(y.date));
+  const first = log[0]?.score, last = log.at(-1)?.score;
+  const scansFace = P.scans.filter((x) => x.redness != null);
+  const redNow = scansFace.at(-1)?.redness, redStart = scansFace[0]?.redness;
+  const status = {
+    baseline: 'Starting point saved. Check in again in 2 weeks.',
+    early: 'Too early to judge: keep going.',
+    on_track: 'Improving',
+    stalled: 'No clear change yet',
+    clear: 'Settled',
+  }[prog.status];
+  return `
+    <div class="card">
+      <div class="kpis">
+        <div><small>${esc(sym.label)} now</small><b>${last ?? '–'}<span class="of">/10</span></b></div>
+        <div><small>At the start</small><b>${first ?? '–'}<span class="of">/10</span></b></div>
+        ${P.concerns.main !== 'scalp' ? `<div><small>Redness index</small><b>${redNow ?? '–'}</b></div>` : ''}
+      </div>
+      <p class="status status-${prog.status}">${status}</p>
+      ${redNow != null && redStart != null && scansFace.length > 1 ? `<p class="fine">Redness on your photos: ${redStart} at the start, ${redNow} now (lower is calmer).</p>` : ''}
+      ${log.length > 1 ? `<details><summary>History</summary><table><tr><th>Date</th><th>${esc(sym.label)} (0–10)</th></tr>
+        ${log.map((l) => `<tr><td>${fmtDate(l.date)}</td><td>${l.score}</td></tr>`).join('')}</table></details>` : ''}
+    </div>`;
 }
 
 // Progress chart: 2 series, one axis, legend + direct labels, crosshair tooltip, table view.
@@ -505,13 +632,23 @@ function consentGate(next) {
 
 function scan() {
   if (consentGate()) return;
+  if (P.concerns.main === 'scalp') {
+    html(`
+  <section>
+    <h2>Scalp tracking</h2>
+    <p class="note">Scalp photos are hard to take the same way each time on a phone, so Skinova tracks your scalp with a few questions instead.</p>
+    <a class="btn primary" href="#/checkin">Check in now</a>
+    <a class="btn ghost" href="#/routine">See my routine</a>
+  </section>`);
+    return;
+  }
   html(`
   <section>
     <h2>${P.scans.length ? 'Progress scan' : 'Baseline scan'}</h2>
     <p>Same conditions every time, so your scans compare fairly.</p>
     ${captureMarkup()}
   </section>`);
-  wireCapture(saveScan, { settings: P.settings, baselineRedness: P.scans[0]?.redness ?? null, skinType: P.profile.skinType });
+  wireCapture(saveScan, { settings: P.settings, baselineRedness: P.scans[0]?.redness ?? null, skinType: P.profile.skinType, pathway: P.concerns.main });
 }
 
 // Shared by the Scan screen and the optional photo step of the interview.
@@ -578,6 +715,33 @@ function essentialsCard(skinType, title = 'Your everyday essentials') {
     </ul></div>`;
 }
 
+// Photo result for the redness-tracked pathways. The camera measures redness (CIELAB a*) and the acne
+// model checks for spots; neither measures dryness, itch or the barrier, so the result says so.
+const CARE_RESULT = {
+  dry: 'Your photo tracks redness, which rises during flares. A phone camera can\'t measure dryness or itch: those come from your check-ins.',
+  redness: 'Your redness is compared with your first photo at every scan. Lower is calmer.',
+  barrier: 'Redness shows how irritated your skin is. It should go down as your skin repairs.',
+};
+function careAnalysis(path, c, q, red, det) {
+  const bumps = inflammatory(c);
+  const rosacea = path === 'redness' && bumps + (c.comedone || 0) >= ROSACEA_BUMPS;
+  const title = red == null ? 'Redness measured: this is your starting point'
+    : red <= -1 ? 'Redness is lower than at your first photo'
+      : red >= 1 ? 'Redness is higher than at your first photo' : 'Redness is about the same as at your first photo';
+  return `
+      <p class="eyebrow">Your skin analysis</p>
+      <h3>${title}</h3>
+      <div class="kpis">
+        <div><small>Redness index</small><b>${q.redness ?? '–'}</b></div>
+        <div><small>vs first photo</small><b>${red == null ? '–' : `${red > 0 ? '+' : ''}${red}`}</b></div>
+        <div><small>Spots found</small><b>${bumps + (c.comedone || 0)}</b></div>
+      </div>
+      ${rosacea ? '<p class="status status-stalled">Spots found in a red area. This can be inflammatory rosacea: the app will suggest a dermatologist.</p>' : ''}
+      ${c.nodule ? `<p class="status status-stalled">Possible deep lumps found (${c.nodule}). The app will suggest seeing a dermatologist.</p>` : ''}
+      <div class="note"><b>Suggestion, not a diagnosis.</b> ${CARE_RESULT[path]}</div>
+      <p class="fine">Analysed on your phone in ${(det.ms / 1000).toFixed(1)} s. Light changes redness readings, so take each photo in the same place and light.</p>`;
+}
+
 // Plain-language result of the automatic analysis. Acne is the only condition the model is trained on,
 // so it is the only one it ever names; everything is a suggestion and points to a doctor to confirm.
 const ANALYSIS = [
@@ -618,6 +782,7 @@ function tagLesions(stage, photo, q, det, detError, onDone, opts = {}) {
     const c = countLesions(markers);
     const g = acneGrade(c);
     const red = q.redness != null && baselineRedness != null ? +(q.redness - baselineRedness).toFixed(1) : null;
+    if (CARE_RESULT[opts.pathway]) { box.innerHTML = careAnalysis(opts.pathway, c, q, red, det); return; }
     box.innerHTML = `
       <p class="eyebrow">Your skin analysis</p>
       <h3>${ANALYSIS[g].title}</h3>
@@ -711,47 +876,59 @@ function saveScan(entry) {
     }
   }
   persist();
-  go(a.level === 3 ? '/refer' : P.scans.length === 1 ? '/home' : '/checkin');
+  go(a.level === 3 ? '/refer' : P.scans.length === 1 || isCare(P) ? '/home' : '/checkin');
 }
 
 // ---------------- Check-in ----------------
 
 function checkin() {
   if (consentGate()) return;
+  const path = P.concerns.main;
+  const care = isCare(P);
+  const careChecks = care ? CARE_NOW[path].checks : [];
+  const lumps = path !== 'scalp';
+  const noneOf = [...SAFETY_KEYS, ...(lumps ? ['nodules'] : []), ...careChecks.map(([k]) => k)];
   html(`
   <section>
     <h2>2-week check-in</h2>
     <form id="f">
-      <label class="field">Midday oiliness <output id="o1">5</output>/10<input type="range" name="oiliness" min="0" max="10" value="5"></label>
-      <label class="field">Stinging or burning <output id="o2">0</output>/10<input type="range" name="stinging" min="0" max="10" value="0"></label>
-      <label class="field">New spots this week<input type="number" name="newSpots" min="0" max="99" value="0" inputmode="numeric"></label>
-      <label class="field">Days a week you used the routine <output id="o3">6</output>/7<input type="range" name="adherence" min="0" max="7" value="6"></label>
-      <label class="field">How much does your skin bother you day to day? <output id="o4">3</output>/10<input type="range" name="qol" min="0" max="10" value="3"></label>
-      ${check('irritation', 'Redness, peeling or tightness after products', false)}
+      ${care ? slider('symptom', SYMPTOM[path].question, P.careLog?.at(-1)?.score ?? 5) : `
+      <label class="field">Midday oiliness <output>5</output>/10<input type="range" name="oiliness" min="0" max="10" value="5"></label>`}
+      ${path === 'barrier' ? '' : slider('stinging', 'Stinging or burning', 0)}
+      ${care ? '' : '<label class="field">New spots this week<input type="number" name="newSpots" min="0" max="99" value="0" inputmode="numeric"></label>'}
+      <label class="field">Days a week you used the routine <output>6</output>/7<input type="range" name="adherence" min="0" max="7" value="6"></label>
+      ${slider('qol', `How much does your ${path === 'scalp' ? 'scalp' : 'skin'} bother you day to day?`, 3)}
+      ${check('irritation', path === 'scalp' ? 'Stinging or redness after the shampoo' : 'Redness, peeling or tightness after products', false)}
       <h3>Safety check</h3>
       ${safetyChecks({})}
-      ${check('nodules', 'New deep, painful lumps', false)}
+      ${careChecks.map(([k, l]) => check(k, l, false)).join('')}
+      ${lumps ? check('nodules', 'New deep, painful lumps', false) : ''}
       ${check('safety_none', '<b>None of the above</b>', false)}
       <p class="error" id="err" role="alert"></p>
       <button class="btn primary" type="submit">Update my routine</button>
     </form>
     <div id="out"></div>
   </section>`);
-  wireNone(document.getElementById('f'), 'safety_none', [...SAFETY_KEYS, 'nodules']);
-  document.querySelectorAll('#f input[type=range]').forEach((r) => {
-    r.addEventListener('input', () => { r.previousElementSibling.value = r.value; });
-  });
+  wireNone(document.getElementById('f'), 'safety_none', noneOf);
+  wireSliders();
   document.getElementById('f').onsubmit = (e) => {
     e.preventDefault();
     const f = e.target.elements;
-    if (!anyTicked(f, [...SAFETY_KEYS, 'nodules']) && !f.safety_none.checked) { document.getElementById('err').textContent = 'Safety check: please tick what applies, or "None of the above".'; return; }
+    if (!anyTicked(f, noneOf) && !f.safety_none.checked) { document.getElementById('err').textContent = 'Safety check: please tick what applies, or "None of the above".'; return; }
+    const date = new Date(store.now()).toISOString();
     const c = {
-      date: new Date(store.now()).toISOString(),
-      oiliness: +f.oiliness.value, stinging: +f.stinging.value, newSpots: +f.newSpots.value,
+      date,
+      stinging: path === 'barrier' ? +f.symptom.value : +f.stinging.value,
       adherence: +f.adherence.value, qol: +f.qol.value, irritation: f.irritation.checked,
+      ...(care ? { symptom: +f.symptom.value } : { oiliness: +f.oiliness.value, newSpots: +f.newSpots.value }),
     };
     readSafety(f, P.safety);
-    if (f.nodules.checked && P.scans.length) P.scans.at(-1).counts.nodule = Math.max(1, P.scans.at(-1).counts.nodule);
+    if (care) {
+      P.care = P.care || {};
+      careChecks.forEach(([k]) => applyCareCheck(P.care, k, f[k].checked));
+      if (f.nodules?.checked) P.care.lumps = true;
+      P.careLog = [...(P.careLog || []), { date, score: c.symptom }];
+    } else if (f.nodules.checked && P.scans.length) P.scans.at(-1).counts.nodule = Math.max(1, P.scans.at(-1).counts.nodule);
     const res = adapt(P, c, store.now());
     P.plan = res.plan;
     P.adaptCycles = res.adaptCycles;
@@ -779,8 +956,9 @@ function routine() {
   html(`
   <section>
     <h2>Your routine</h2>
-    <div class="card"><h3>☀ Morning</h3><ol class="steps">${list(r.am)}</ol></div>
-    <div class="card"><h3>☾ Evening</h3><ol class="steps">${list(r.pm)}</ol></div>
+    ${r.am.length ? `<div class="card"><h3>☀ Morning</h3><ol class="steps">${list(r.am)}</ol></div>` : ''}
+    ${r.pm.length ? `<div class="card"><h3>☾ Evening</h3><ol class="steps">${list(r.pm)}</ol></div>` : ''}
+    ${r.weekly?.length ? `<div class="card"><h3>Wash days</h3><ol class="steps">${list(r.weekly)}</ol></div>` : ''}
     ${r.notes.map((n) => `<div class="note">${esc(n)}</div>`).join('')}
     <h3>Why it changed</h3>
     <ol class="log">${[...P.routineLog].reverse().map((l) => `<li><small>${fmtDate(l.date)}</small><b>${esc(l.change)}</b><span>${esc(l.why)}</span></li>`).join('')}</ol>

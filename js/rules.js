@@ -3,6 +3,7 @@
 // Safety-critical logic lives here, never in a model.
 
 import { PRODUCTS, RETINOID_RX } from './content.js';
+import { isCare, assessCare, initialCarePlan, buildCareRoutine, adaptCare } from './care.js';
 
 const DAY = 24 * 60 * 60 * 1000;
 export const daysBetween = (a, b) => Math.floor((new Date(b) - new Date(a)) / DAY);
@@ -112,6 +113,7 @@ export function currentCounts(passport) {
 }
 
 export function assess(passport, now = Date.now()) {
+  if (isCare(passport)) return assessCare(passport, now);
   const progress = computeProgress(passport.scans);
   const counts = currentCounts(passport);
   const grade = acneGrade(counts);
@@ -159,6 +161,7 @@ const isRetinoidRx = (p) => (p.concerns?.prescriptions || []).some((r) => RETINO
 const isDryOrSensitive = (p) => ['dry', 'sensitive'].includes(p.profile?.skinType);
 
 export function initialPlan(passport, assessment, now = Date.now()) {
+  if (isCare(passport)) return initialCarePlan(passport, assessment, now);
   const plan = {
     startDate: new Date(now).toISOString(),
     duo: 'none', saCleanser: false, melaB3: false, cicaplast: false, gentleOnly: false,
@@ -189,6 +192,7 @@ export function initialPlan(passport, assessment, now = Date.now()) {
 const step = (key, how, why) => ({ key, product: PRODUCTS[key], how, why });
 
 export function buildRoutine(plan, passport) {
+  if (isCare(passport)) return buildCareRoutine(plan, passport);
   const oily = ['oily', 'combination'].includes(passport.profile?.skinType);
   const gentle = isDryOrSensitive(passport); // dry or sensitive skin: gentle cleanser
   const am = [];
@@ -221,7 +225,7 @@ export function buildRoutine(plan, passport) {
   if (passport.concerns?.pregnant) notes.push('Pregnancy: no retinoids. Ask your doctor or pharmacist before any acne medication.');
   if (['IV', 'V', 'VI'].includes(passport.profile?.phototype)) notes.push('Darker skin tones mark more easily after spots: daily sunscreen matters most.');
   notes.push('The app adds one new active at a time and never stacks exfoliants with retinol at the start.');
-  return { am, pm, notes };
+  return { am, pm, weekly: [], notes };
 }
 
 // ---------- Adapt loop (every check-in, ~2 weeks) ----------
@@ -233,6 +237,7 @@ export const MIN_DAYS_BETWEEN_NEW_ACTIVES = 14;
  * Outcomes: refer | calm | step_up | add_marks | coach | on_track | wait
  */
 export function adapt(passport, checkin, now = Date.now()) {
+  if (isCare(passport)) return adaptCare(passport, checkin, now);
   const date = new Date(now).toISOString();
   const plan = { ...passport.plan };
   const log = [];

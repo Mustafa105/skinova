@@ -19,6 +19,10 @@ const LOOK = {
   tolerianeMoist: { shape: 'jar', accent: '#7aa6d6' },
   cicaplast: { shape: 'tube', accent: '#6c8fbf' },
   anthelios: { shape: 'fluid', accent: '#f08a24' },
+  lipikarSyndet: { shape: 'pump', accent: '#3d7cc9' },
+  lipikarBaume: { shape: 'jar', accent: '#3d7cc9' },
+  rosaliac: { shape: 'tube', accent: '#5fae8f' },
+  keriumDS: { shape: 'bottle', accent: '#8a6fbf' },
 };
 
 const SHAPES = {
@@ -26,6 +30,7 @@ const SHAPES = {
   pump: (a) => `<rect x="20" y="24" width="40" height="50" rx="6" fill="#fff" stroke="#c9d3df" stroke-width="2"/><rect x="34" y="12" width="12" height="13" fill="#dfe6ee"/><path d="M34 12h18v-5h-18z" fill="#c9d3df"/><rect x="20" y="44" width="40" height="14" fill="${a}"/>`,
   dropper: (a) => `<rect x="24" y="30" width="32" height="44" rx="5" fill="#fff" stroke="#c9d3df" stroke-width="2"/><rect x="32" y="14" width="16" height="17" rx="3" fill="${a}"/><ellipse cx="40" cy="10" rx="6" ry="6" fill="#dfe6ee"/><rect x="24" y="48" width="32" height="10" fill="${a}" opacity=".6"/>`,
   jar: (a) => `<rect x="14" y="40" width="52" height="34" rx="6" fill="#fff" stroke="#c9d3df" stroke-width="2"/><rect x="12" y="28" width="56" height="13" rx="3" fill="#dfe6ee"/><rect x="14" y="52" width="52" height="10" fill="${a}"/>`,
+  bottle: (a) => `<rect x="22" y="18" width="36" height="56" rx="8" fill="#fff" stroke="#c9d3df" stroke-width="2"/><rect x="30" y="6" width="20" height="13" rx="3" fill="#dfe6ee"/><rect x="22" y="38" width="36" height="16" fill="${a}"/>`,
   fluid: (a) => `<rect x="24" y="22" width="32" height="52" rx="5" fill="#fff" stroke="#c9d3df" stroke-width="2"/><rect x="30" y="8" width="20" height="15" rx="2" fill="${a}"/><rect x="24" y="40" width="32" height="16" fill="${a}"/><circle cx="40" cy="48" r="4" fill="#fff"/>`,
 };
 

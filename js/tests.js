@@ -216,6 +216,101 @@ test('consent record: explicit, versioned, separate photo choice', () => {
   ok(!Number.isNaN(Date.parse(c.date)));
 });
 
+
+// --- non-acne pathways (care.js)
+const careP = (main, care = {}, log = [[0, 5]], over = {}) => base({
+  concerns: { main, prescriptions: [], pregnant: false, hormonalSigns: false },
+  profile: { skinType: 'dry', phototype: 'III' },
+  care: { symptom: log[0][1], ...care },
+  careLog: log.map(([d, score]) => ({ date: new Date(T0 + d * D).toISOString(), score })),
+  ...over,
+});
+const keys = (r) => [...r.am, ...r.pm, ...r.weekly].map((s) => s.key);
+
+test('dry: mild itch, small patches is level 1 with Lipikar routine', () => {
+  const p = careP('dry', { sleep: '0', extent: 'small' }, [[0, 4]]);
+  const a = assess(p, T0);
+  eq(a.level, 1);
+  const r = buildRoutine(initialPlan(p, a, T0).plan, p);
+  ok(keys(r).includes('lipikarBaume') && keys(r).includes('lipikarSyndet') && keys(r).includes('anthelios'), 'Lipikar + Anthelios');
+  ok(!keys(r).includes('duoM'), 'no acne actives');
+});
+test('dry: strong itch or disturbed sleep is level 2', () => {
+  eq(assess(careP('dry', { sleep: '0', extent: 'small' }, [[0, 8]]), T0).level, 2);
+  eq(assess(careP('dry', { sleep: '3-4', extent: 'small' }, [[0, 3]]), T0).level, 2);
+});
+test('dry: widespread flare or itch waking most nights is referred', () => {
+  eq(assess(careP('dry', { sleep: '0', extent: 'widespread' }), T0).level, 3);
+  eq(assess(careP('dry', { sleep: '5+', extent: 'small' }), T0).level, 3);
+});
+test('dry: no change at 2 weeks steps up once, no change after that refers', () => {
+  let p = careP('dry', { sleep: '0', extent: 'small' }, [[0, 6]]);
+  p.plan = initialPlan(p, assess(p, T0), T0).plan;
+  p.careLog.push({ date: new Date(T0 + 14 * D).toISOString(), score: 6 });
+  const r1 = adapt(p, { symptom: 6, adherence: 7 }, T0 + 14 * D);
+  eq(r1.outcome, 'step_up');
+  ok(keys(buildRoutine(r1.plan, p)).includes('cicaplast'), 'Cicaplast added on patches');
+  p = { ...p, plan: r1.plan, adaptCycles: r1.adaptCycles };
+  eq(assess(p, T0 + 14 * D).level < 3, true, 'not referred on the same check-in');
+  p.careLog.push({ date: new Date(T0 + 28 * D).toISOString(), score: 6 });
+  eq(adapt(p, { symptom: 6, adherence: 7 }, T0 + 28 * D).outcome, 'refer');
+});
+test('dry: itch down 2+ points is on track', () => {
+  const p = careP('dry', { sleep: '0', extent: 'small' }, [[0, 6], [14, 3]]);
+  p.plan = initialPlan(p, assess(p, T0), T0).plan;
+  eq(adapt(p, { symptom: 3, adherence: 7 }, T0 + 14 * D).outcome, 'on_track');
+});
+test('redness: Rosaliac AR routine, frequent flushing is level 2', () => {
+  const p = careP('redness', { flushDays: '1-3', stinging: 1 });
+  const a = assess(p, T0);
+  eq(a.level, 1);
+  ok(keys(buildRoutine(initialPlan(p, a, T0).plan, p)).includes('rosaliac'), 'Rosaliac AR');
+  eq(assess(careP('redness', { flushDays: 'daily' }), T0).level, 2);
+});
+test('redness: bumps, thickening nose or 3+ inflamed spots on a photo refer', () => {
+  eq(assess(careP('redness', { flushDays: '0', bumps: true }), T0).level, 3);
+  eq(assess(careP('redness', { flushDays: '0', noseThick: true }), T0).level, 3);
+  eq(assess(careP('redness', { flushDays: '0' }, [[0, 5]], { scans: [scanAt(0, { papule: 2, pustule: 1 })] }), T0).level, 3);
+  eq(assess(careP('redness', { flushDays: '0' }, [[0, 5]], { scans: [scanAt(0, { papule: 2 })] }), T0).level, 1);
+  eq(assess(careP('redness', { flushDays: '0' }, [[0, 5]], { scans: [scanAt(0, { papule: 1, comedone: 2 })] }), T0).level, 3, 'any spot type counts on red skin');
+});
+test('redness: eye symptoms are a red flag', () => {
+  eq(assess(careP('redness', { flushDays: '0' }, [[0, 5]], { safety: { eye: true } }), T0).level, 3);
+});
+test('barrier: Cicaplast every evening, wounds refer, medication cause is level 2', () => {
+  const p = careP('barrier', { cause: ['actives'] }, [[0, 4]]);
+  const a = assess(p, T0);
+  eq(a.level, 1);
+  ok(buildRoutine(initialPlan(p, a, T0).plan, p).pm.some((s) => s.key === 'cicaplast'), 'Cicaplast PM');
+  eq(assess(careP('barrier', { wounds: true }), T0).level, 3);
+  eq(assess(careP('barrier', { cause: ['medication'] }, [[0, 2]]), T0).level, 2);
+});
+test('scalp: Kerium DS on wash days, no face steps; hair loss or plaques refer', () => {
+  const p = careP('scalp', {}, [[0, 5]]);
+  const a = assess(p, T0);
+  eq(a.level, 1);
+  const r = buildRoutine(initialPlan(p, a, T0).plan, p);
+  eq([r.am.length, r.pm.length, r.weekly[0].key], [0, 0, 'keriumDS']);
+  eq(assess(careP('scalp', { hairLoss: true }), T0).level, 3);
+  eq(assess(careP('scalp', { plaques: true }), T0).level, 3);
+});
+test('scalp: settled flakes switch Kerium DS to once a week', () => {
+  const p = careP('scalp', {}, [[0, 6], [28, 1]]);
+  p.plan = initialPlan(p, assess(p, T0), T0).plan;
+  const r = adapt(p, { symptom: 1, adherence: 7 }, T0 + 28 * D);
+  eq([r.outcome, r.plan.maintenance], ['on_track', true]);
+  eq(buildRoutine(r.plan, p).weekly[0].how, 'Once a week');
+});
+test('care pathways: referral gives gentle care only', () => {
+  const p = careP('redness', { bumps: true });
+  const r = buildRoutine(initialPlan(p, assess(p, T0), T0).plan, p);
+  ok(!keys(r).includes('rosaliac'), 'no pathway products when referred');
+});
+test('care pathways: irritation adds Cicaplast and calms first', () => {
+  const p = careP('redness', { flushDays: '1-3' }, [[0, 5], [14, 5]]);
+  p.plan = initialPlan(p, assess(p, T0), T0).plan;
+  eq(adapt(p, { symptom: 5, stinging: 7, adherence: 7 }, T0 + 14 * D).outcome, 'calm');
+});
 // --- report
 const pass = results.filter((r) => r.ok).length;
 document.getElementById('summary').textContent = `${pass} / ${results.length} passed`;

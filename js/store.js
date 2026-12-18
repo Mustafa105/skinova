@@ -37,6 +37,8 @@ export function newPassport() {
     profile: { ageRange: '', phototype: '', climate: '', skinType: '' },
     concerns: { main: 'acne', duration: '', triggers: [], previous: '', prescriptions: [], pregnant: false, hormonalSigns: false },
     selfEstimate: { redSpots: 'none', comedones: 'none', nodules: false, marks: false },
+    care: {},     // answers for the non-acne pathways (see care.js)
+    careLog: [],  // one symptom score (0–10) per interview/check-in, for those pathways
     safety: { moleChange: false, painFeverPus: false, rapidSpread: false, eye: false, rxQuestion: false, scarring: false, oozing: false },
     scans: [],
     checkins: [],
