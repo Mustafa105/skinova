@@ -821,7 +821,7 @@ function privacy() {
     <h3>Automated suggestions and AI</h3>
     <ul class="bullets">
       <li>Routine changes and “see a dermatologist” advice come from fixed, published rules (see Learn). They are suggestions, not decisions about you, and you can always ask a doctor or pharmacist.</li>
-      <li>An AI model may count spots on your photo. It runs on your phone, you check and correct every result, and it never diagnoses.</li>
+      <li>An AI model may count spots on your photo. It runs on your phone and shows you the result, which you can correct. It only recognises acne and never gives a final diagnosis.</li>
     </ul>
 
     <h3>Children</h3>
