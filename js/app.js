@@ -874,7 +874,7 @@ function learn() {
     const el = document.getElementById('modelcard');
     if (!el) return;
     el.innerHTML = m ? `
-      <p>An AI model counts spots on your photo <b>on your phone</b>; you check and correct every result. It never diagnoses.</p>
+      <p>An AI model counts spots on your photo <b>on your phone</b>; it shows you the result, and you can correct it if something looks wrong. It only recognises acne and never gives a final diagnosis.</p>
       <table class="kv">
         <tr><th>Model</th><td>${esc(m.arch)} · version ${esc(m.version)}</td></tr>
         <tr><th>Trained on</th><td>${esc(m.dataset)} (${esc(m.n_train)} photos; tested on ${esc(m.n_val)})</td></tr>
